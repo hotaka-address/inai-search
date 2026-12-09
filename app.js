@@ -361,21 +361,40 @@ function snippet(text, q, w = 170) {
   p = Math.max(p, 0); const s = Math.max(0, p - 40);
   return (s ? "…" : "") + t.slice(s, s + w) + (s + w < t.length ? "…" : "");
 }
+const XL = new Map();
+async function xlate(q) {   /* Geminiで日本語⇄英語に訳す。失敗したら空（元の検索語だけで探す） */
+  if (CFG.fake || !CFG.geminiKey) return "";
+  if (XL.has(q)) return XL.get(q);
+  const ja = /[\u3040-\u30ff\u3400-\u9fff]/.test(q); let out = "";
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.geminiKey },
+      body: JSON.stringify({ contents: [{ parts: [{ text: (ja ? "次の医学の検索語を英語に訳してください。" : "次の医学の検索語を日本語に訳してください。日本の医学書・病院資料で使われる用語にしてください。") + "訳語だけを1行で出力。説明は不要。\n" + q }] }], generationConfig: { temperature: 0, maxOutputTokens: 60 } }),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined });
+    if (r.ok) { const j = await r.json(); out = ((j.candidates || [])[0]?.content?.parts?.[0]?.text || "").trim().split("\n")[0].slice(0, 120); if (norm(out) === norm(q)) out = ""; }
+  } catch (e) {}
+  XL.set(q, out); return out;
+}
 async function search(q, f) {
   const t0 = performance.now(); const files = IX.files, N = IX.N;
   const fm = new Uint8Array(files.length);
   files.forEach((x, i) => { fm[i] = !x.dead && inScope(x, f.src) && (!f.top1 || (x.top1 || "(直下)") === f.top1) && (!f.top2 || (x.top2 || "(直下)") === f.top2) && (!f.ext || x.ext === f.ext) && (x.src === SRC_BOOK || x.year >= (f.year || 0)) ? 1 : 0; });
   const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = fm[IX.fid[i]];
   const qn = norm(q), qg = [...new Set(grams(q))];
-  const sb = bm25(q, mask); const cand = new Map(); const K = 60, M = 300;
-  topK(sb, M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
+  const cand = new Map(); const K = 60, M = 300;
+  const qx = await xlate(q);   /* 日本語⇄英語に訳した検索語も一緒に使う（英語で日本語の資料を探せるように） */
+  const qs = qx ? [q, qx] : [q];
+  for (const qq of qs) topK(bm25(qq, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
   let mode = "keyword", err = "";
   try {
-    const qv = await embedQuery(q); const dim = IX.dim, sd = new Float32Array(N).fill(-9); const Q = IX.Q;
-    for (let i = 0; i < N; i++) { if (!mask[i]) continue; let s = 0, o = i * dim; for (let j = 0; j < dim; j++) s += Q[o + j] * qv[j]; sd[i] = s * IX.S[i]; }
-    topK(sd, M, (i, s) => s > -5).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
+    if (f.mode === "kw") throw new Error("__kw");
+    const dim = IX.dim, Q = IX.Q;
+    for (const qq of qs) {
+      const qv = await embedQuery(qq); const sd = new Float32Array(N).fill(-9);
+      for (let i = 0; i < N; i++) { if (!mask[i]) continue; let s = 0, o = i * dim; for (let j = 0; j < dim; j++) s += Q[o + j] * qv[j]; sd[i] = s * IX.S[i]; }
+      topK(sd, M, (i, s) => s > -5).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
+    }
     mode = "hybrid";
-  } catch (e) { err = String(e.message || e); }
+  } catch (e) { err = e.message === "__kw" ? "" : String(e.message || e); if (e.message === "__kw") mode = "kwonly"; }
   const byf = new Map();
   for (const [i, s] of cand) { const fi = IX.fid[i]; if (!byf.has(fi)) byf.set(fi, []); byf.get(fi).push([s, i]); }
   const res = [];
@@ -392,9 +411,9 @@ async function search(q, f) {
   for (const [sc, fi, lst] of res.slice(0, 30)) {
     const x = files[fi]; const best = await chunkAt(lst[0][1]); const seen = new Set([best[1] + ":" + best[2]]); const others = [];
     for (const [, i] of lst.slice(1, 12)) { if (others.length >= 4) break; const c = await chunkAt(i); const k = c[1] + ":" + c[2]; if (!seen.has(k)) { seen.add(k); others.push({ loc: locLabel(c[1], c[2]), page: (c[1] === "p" || c[1] === "s") ? c[2] : 0 }); } }
-    out.push({ file: x, score: Math.round(100 * sc / mx), loc: locLabel(best[1], best[2]), page: best[1] === "p" ? best[2] : (best[1] === "s" ? best[2] : 0), snip: snippet(best[3], q), others });
+    out.push({ file: x, score: Math.round(100 * sc / mx), loc: locLabel(best[1], best[2]), page: best[1] === "p" ? best[2] : (best[1] === "s" ? best[2] : 0), snip: snippet(best[3], qx ? q + " " + qx : q), others });
   }
-  return { results: out, total: res.length, mode, err, ms: Math.round(performance.now() - t0), terms: q.split(/[\s　]+/).filter(Boolean) };
+  return { results: out, total: res.length, mode, err, ms: Math.round(performance.now() - t0), terms: (qx ? q + " " + qx : q).split(/[\s　]+/).filter(Boolean) };
 }
 
 /* ---------- 開いている本の中だけを検索（索引を使う。キーワード＋意味検索） ---------- */
@@ -475,7 +494,7 @@ function updFBadge() {   // 絞り込みを閉じていても、使っている�
   const open = $("filters").classList.contains("open"); const b = $("ftoggle");
   b.textContent = "絞り込み" + (n ? "（" + n + "件適用中）" : "") + (open ? " ▴" : " ▾"); b.classList.toggle("on", n > 0);
 }
-function filters() { return { src: $("src").value, top1: $("t1").value, top2: $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked }; }
+function filters() { return { src: $("src").value, top1: $("t1").value, top2: $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked, mode: curMode() }; }
 async function run() {
   const q = $("q").value.trim(); if (!q || !IX) return; setStat("検索中…");
   let r; try { r = await search(q, filters()); } catch (e) { setStat("検索エラー: " + e.message); return; }
@@ -552,7 +571,12 @@ function loadFolders() { try { FOLDERS = JSON.parse(localStorage.getItem("hs_fol
 function rebuildFSet() { FSET.clear(); FOLDERS.forEach(f => FSET.set("f:" + f.id, new Set(f.rels))); }
 function saveFolders() { try { localStorage.setItem("hs_folders", JSON.stringify(FOLDERS)); localStorage.setItem("hs_fdel", JSON.stringify(DELETED)); } catch (e) { alert("フォルダを保存できませんでした（端末の保存が使えません）"); } rebuildFSet(); }
 function folderCount(f) { return IX ? IX.files.filter(x => !x.dead && !x.parentRel && inScope(x, "f:" + f.id)).length : f.rels.length; }
-function markSeg() { [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); }
+/* 検索方式（意味／キーワード）は、範囲（すべて・UpNote・フォルダなど）ごとに、最後に選んだほうを覚える */
+function modeMap() { try { return JSON.parse(localStorage.getItem("hs_mode") || "{}"); } catch (e) { return {}; } }
+function curMode() { return modeMap()[$("src").value] || "sem"; }
+function markMode() { const m = curMode(); document.querySelectorAll("#mmode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); }
+function initMode() { document.querySelectorAll("#mmode button").forEach(b => b.onclick = () => { const M = modeMap(); M[$("src").value] = b.dataset.m; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }); markMode(); }
+function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); }
 function renderSeg() {
   const sel = $("src"), seg = $("seg"); seg.innerHTML = "";
   [...sel.options].filter(o => o.value.startsWith("f:")).forEach(o => o.remove());
@@ -993,13 +1017,13 @@ function openSettings() {
 }
 function bind() {
   $("go").onclick = () => { $("q").blur(); run(); }; $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("q").blur(); run(); } });
-  $("src").onchange = () => { fillT1(); if ($("q").value) run(); };
+  $("src").onchange = () => { markMode(); fillT1(); if ($("q").value) run(); };
   $("ftoggle").onclick = () => { $("filters").classList.toggle("open"); updFBadge(); };
   $("dkeysave").onclick = () => { CFG.folderKey = $("dkey").value.trim(); saveCfg(); $("dmsg").textContent = "同期中…"; syncFolders(true); };
   attachSuggest($("q"), $("sugg")); attachSuggest($("vq"), $("vsugg"));
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
   loadFolders(); renderSeg(); $("src").value = "参考書"; markSeg(); /* 起動時は「参考書」を選んでおく */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
-  $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
+  initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
   $("t1").onchange = () => { const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
   ["t1", "t2", "ext", "yf", "pn"].forEach(i => $(i).addEventListener("change", updFBadge));
   ["t2", "ext", "yf", "pn"].forEach(i => $(i).onchange = () => { if ($("q").value) run(); });
