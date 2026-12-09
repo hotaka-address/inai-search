@@ -455,12 +455,21 @@ async function loadVocab() {
 }
 const kata2hira = s => s.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 function suggestFor(tok0) {
-  if (!VOC) return []; const tok = kata2hira(tok0.normalize("NFKC").toLowerCase()); if (!tok) return [];
+  if (!VOC) return []; const tok = kata2hira(tok0.normalize("NFKC").toLowerCase().replace(/\s+/g, " ")); if (!tok.trim()) return [];
   const kana = /^[\u3041-\u3096\u30fc]+$/.test(tok); if ((kana || /^[a-z0-9\-]+$/.test(tok)) && tok.length < 2) return [];
   const out = [], seen = new Set(), N = VOC.t.length;
   const take = i => { if (seen.has(i) || VOC.t[i] === tok0) return; seen.add(i); out.push(VOC.t[i]); };
-  for (let i = 0; i < N && out.length < 10; i++) if (kana ? VOC.r[i].startsWith(tok) : VOC.tl[i].startsWith(tok)) take(i);
-  if (out.length < 10 && tok.length >= 2) for (let i = 0; i < N && out.length < 10; i++) if (kana ? VOC.r[i].includes(tok) : VOC.tl[i].includes(tok)) take(i);
+  if (kana) {
+    for (let i = 0; i < N && out.length < 10; i++) if (VOC.r[i].startsWith(tok)) take(i);
+    if (out.length < 10 && tok.length >= 2) for (let i = 0; i < N && out.length < 10; i++) if (VOC.r[i].includes(tok)) take(i);
+    return out;
+  }
+  /* 英語: 先頭が合う単語を2つ、続けて2語の連語（acu → acute pancreatitis / acute cholecystitis）、そのあと単語で埋める。「acute 」のように空白で終わると、連語の続きを出す */
+  if (tok.includes(" ")) { for (let i = 0; i < N && out.length < 10; i++) if (VOC.tl[i].startsWith(tok)) take(i); return out; }
+  let nw = 0; for (let i = 0; i < N && nw < 2; i++) if (!VOC.tl[i].includes(" ") && VOC.tl[i].startsWith(tok)) { take(i); nw++; }
+  let np = 0; for (let i = 0; i < N && np < 6; i++) if (VOC.tl[i].includes(" ") && VOC.tl[i].startsWith(tok)) { const b = out.length; take(i); if (out.length > b) np++; }
+  for (let i = 0; i < N && out.length < 10; i++) if (VOC.tl[i].startsWith(tok)) take(i);
+  if (out.length < 10 && tok.length >= 2) for (let i = 0; i < N && out.length < 10; i++) if (VOC.tl[i].includes(tok)) take(i);
   return out;
 }
 /* 予測変換のように、キーボードが出ているときは、候補を「キーボードの真上」に出す（出ていないときは、これまで通り検索窓の下） */
@@ -471,9 +480,13 @@ function placeSugg(box) {
 if (window.visualViewport) ["resize", "scroll"].forEach(ev => window.visualViewport.addEventListener(ev, () => document.querySelectorAll(".sugg").forEach(b => { if (b.childElementCount) placeSugg(b); })));
 function attachSuggest(inp, box) {
   const upd = () => {
-    box.innerHTML = ""; const v = inp.value, i = Math.max(v.lastIndexOf(" "), v.lastIndexOf("　")); const L = suggestFor(v.slice(i + 1));
+    box.innerHTML = ""; const v = inp.value; let st = Math.max(v.lastIndexOf(" "), v.lastIndexOf("　")) + 1, L = [];
+    /* 英語は、直前の単語もあわせて2語の連語を探す（「acute pa」「acute 」など） */
+    const m = v.match(/([A-Za-z][A-Za-z0-9\-']*) ([A-Za-z0-9\-']*)$/);
+    if (m) { L = suggestFor(m[0]); if (L.length) st = m.index; }
+    if (!L.length) { st = Math.max(v.lastIndexOf(" "), v.lastIndexOf("　")) + 1; L = suggestFor(v.slice(st)); }
     L.forEach(term => { const b = document.createElement("button"); b.className = "sg"; b.textContent = term; b.onpointerdown = e => e.preventDefault();
-      b.onclick = () => { inp.value = v.slice(0, i + 1) + term + " "; box.innerHTML = ""; inp.focus(); }; box.appendChild(b); });    if (L.length) placeSugg(box);
+      b.onclick = () => { inp.value = v.slice(0, st) + term + " "; box.innerHTML = ""; inp.focus(); }; box.appendChild(b); });    if (L.length) placeSugg(box);
   };
   inp.addEventListener("input", upd); inp.addEventListener("focus", upd); inp.addEventListener("blur", () => setTimeout(() => { box.innerHTML = ""; }, 250));
 }
