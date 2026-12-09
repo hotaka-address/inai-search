@@ -1016,6 +1016,7 @@ function openSettings() {
   $("s_redir").textContent = redirectUri(); $("settings").style.display = "block"; renderRc();
 }
 function bind() {
+  $("qx").onclick = () => { const q = $("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.focus(); }; $("qx").onmousedown = e => e.preventDefault();
   $("go").onclick = () => { $("q").blur(); run(); }; $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("q").blur(); run(); } });
   $("src").onchange = () => { markMode(); fillT1(); if ($("q").value) run(); };
   $("ftoggle").onclick = () => { $("filters").classList.toggle("open"); updFBadge(); };
