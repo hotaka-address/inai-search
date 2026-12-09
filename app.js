@@ -367,7 +367,7 @@ async function xlate(q) {   /* Geminiで日本語⇄英語に訳す。失敗し�
   if (XL.has(q)) return XL.get(q);
   const ja = /[\u3040-\u30ff\u3400-\u9fff]/.test(q); let out = "";
   try {
-    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.geminiKey },
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.geminiKey },
       body: JSON.stringify({ contents: [{ parts: [{ text: (ja ? "次の医学の検索語を英語に訳してください。" : "次の医学の検索語を日本語に訳してください。日本の医学書・病院資料で使われる用語にしてください。") + "訳語だけを1行で出力。説明は不要。\n" + q }] }], generationConfig: { temperature: 0, maxOutputTokens: 60 } }),
       signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined });
     if (r.ok) { const j = await r.json(); out = ((j.candidates || [])[0]?.content?.parts?.[0]?.text || "").trim().split("\n")[0].slice(0, 120); if (norm(out) === norm(q)) out = ""; }
