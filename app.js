@@ -10,6 +10,48 @@ const SRC_HOSP = "院内資料", SRC_BOOK = "参考書", GRP_RN = "雑誌", SRC_
 const isMag = f => f.src === SRC_BOOK && (f.top1 === "雑誌" || f.top1 === "レジデントノート");
 const grpOf = (f) => isMag(f) ? GRP_RN : f.src;   // 区分: 院内資料 / レジデントノート / 参考書
 
+/* ---------- 資料を追加（iPhone/iPad → Drive「院内検索_追加待ち/<区分>/」→ Macが取り込む） ---------- */
+const ADD_BASE = "院内検索_追加待ち", ADD_STATE = "院内検索_追加状態.json"; let ADD_CAT = "参考書", ADD_FILES = [], ADD_BUSY = false;
+const fmtSz = n => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
+async function ensureFolder(parent, name) {
+  const f = await findChild(parent, name, true); if (f) return f.id;
+  const r = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", { method: "POST", headers: { Authorization: "Bearer " + getToken(), "Content-Type": "application/json" }, body: JSON.stringify({ name, parents: [parent], mimeType: "application/vnd.google-apps.folder" }) });
+  if (!r.ok) throw new Error("フォルダを作れません " + r.status); return (await r.json()).id;
+}
+async function uploadFile(parent, file) {
+  const t = getToken();
+  const s = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": String(file.size) }, body: JSON.stringify({ name: file.name, parents: [parent] }) });
+  if (!s.ok) throw new Error("送信を始められません " + s.status);
+  const r = await fetch(s.headers.get("Location"), { method: "PUT", body: file });
+  if (!r.ok) throw new Error("送信に失敗 " + r.status);
+}
+function renderAddSel() {
+  const tot = ADD_FILES.reduce((a, f) => a + f.size, 0);
+  $("addsel").innerHTML = ADD_FILES.length ? ADD_FILES.map(f => "<div style='padding:4px 0;border-bottom:1px solid var(--bd)'>" + f.name.replace(/[<&]/g, "") + " <span style='color:var(--mu)'>" + fmtSz(f.size) + "</span></div>").join("") + "<div style='margin-top:6px'>合計 " + ADD_FILES.length + "件・" + fmtSz(tot) + (tot > 100 * 1048576 ? "（大きめです。Wi-Fiをおすすめします）" : "") + "</div>" : "";
+  $("addgo").style.display = ADD_FILES.length ? "" : "none"; $("addgo").textContent = ADD_CAT + "として送る（" + fmtSz(tot) + "）";
+}
+async function addSend() {
+  if (ADD_BUSY || !ADD_FILES.length) return;
+  if (!getToken() || !tokHasWrite()) { login({}); return; }
+  const tot = ADD_FILES.reduce((a, f) => a + f.size, 0);
+  if (tot > 100 * 1048576 && !confirm("合計 " + fmtSz(tot) + " を送ります。モバイル回線だと通信量がかかります。送りますか？")) return;
+  ADD_BUSY = true; $("addgo").disabled = true; const m = $("addmsg");
+  try {
+    const base = await ensureFolder("root", ADD_BASE), cf = await ensureFolder(base, ADD_CAT); let n = 0;
+    for (const f of ADD_FILES) { m.textContent = "送信中 " + (n + 1) + "/" + ADD_FILES.length + "：" + f.name; await uploadFile(cf, f); n++; }
+    m.textContent = n + "件をDriveへ送りました。Macが見つけて取り込みます（数十秒〜）"; ADD_FILES = []; renderAddSel(); setTimeout(showAddState, 30000);
+  } catch (e) { m.textContent = "送れませんでした: " + e.message; } finally { ADD_BUSY = false; $("addgo").disabled = false; }
+}
+async function showAddState() {
+  const box = $("addst"); if (!getToken()) { box.textContent = "ログインすると表示されます"; return; }
+  try {
+    const f = await findChild("root", ADD_STATE); if (!f) { box.textContent = "Macの状況はまだありません"; return; }
+    const s = JSON.parse(new TextDecoder().decode(await downloadBuf(f.id)));
+    box.innerHTML = "<div style='color:var(--mu);margin-bottom:4px'>Macの最終確認 " + fmtT(s.mac_check) + "</div>" + (s.items || []).map(i => "<div style='padding:5px 0;border-bottom:1px solid var(--bd)'><b>" + i.name.replace(/[<&]/g, "") + "</b><br><span style='color:var(--mu)'>" + i.cat + (i.dir ? " / " + i.dir.replace(/[<&]/g, "").split("/").join(" / ") : "") + "　" + i.state + (i.sub ? "（" + i.sub.replace(/[<&]/g, "") + "）" : "") + "</span></div>").join("");
+  } catch (e) { box.textContent = "状況を読めません: " + e.message; }
+}
+function openAdd(on) { $("addp").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); renderAddSel(); showAddState(); } }
+
 /* ---------- 設定 ---------- */
 const DEF = { clientId: "728337361784-l408enh4jdvp889ino0ig58u0e6ls1ks.apps.googleusercontent.com",   // Client IDは公開してよい値（秘密ではない）
    geminiKey: "", indexFolder: "院内検索_iPad索引", rootHosp: "St Lukes", rootBook: "参考書", fake: false, loginHint: "", folderKey: "" };
@@ -1035,6 +1077,9 @@ function bind() {
   $("ftoggle").onclick = () => { $("filters").classList.toggle("open"); updFBadge(); };
   $("dkeysave").onclick = () => { CFG.folderKey = $("dkey").value.trim(); saveCfg(); $("dmsg").textContent = "同期中…"; syncFolders(true); };
   attachSuggest($("q"), $("sugg")); attachSuggest($("vq"), $("vsugg"));
+  $("dadd").onclick = () => openAdd(true); $("addclose").onclick = () => openAdd(false); $("addpick").onclick = () => $("addfile").click(); $("addgo").onclick = addSend;
+  $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
+  document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
   loadFolders(); renderSeg(); $("src").value = "参考書"; markSeg(); /* 起動時は「参考書」を選んでおく */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
   initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
