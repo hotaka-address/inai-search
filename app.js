@@ -1080,6 +1080,12 @@ function openSettings() {
   $("s_redir").textContent = redirectUri(); $("settings").style.display = "block"; renderRc();
 }
 function bind() {
+  document.querySelector("h1 .ttl").style.cursor = "pointer";
+  document.querySelector("h1 .ttl").onclick = () => {   /* タイトルを押すとホーム（検索前の状態）へ戻る */
+    if ($("viewer").style.display && $("viewer").style.display !== "none") $("vclose").click(); if ($("nview").classList.contains("in")) closeNote();
+    openDrawer(false); const q = $("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.blur();
+    $("res").innerHTML = ""; setStat(""); $("sugg") && ($("sugg").innerHTML = ""); document.body.scrollTop = 0; window.scrollTo(0, 0);
+  };
   $("qx").onclick = () => { const q = $("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.focus(); }; $("qx").onmousedown = e => e.preventDefault();
   $("go").onclick = () => { $("q").blur(); run(); }; $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("q").blur(); run(); } });
   $("src").onchange = () => { markMode(); fillT1(); if ($("q").value) run(); };
