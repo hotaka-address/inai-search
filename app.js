@@ -426,15 +426,20 @@ async function search(q, f) {
   const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = fm[IX.fid[i]];
   const qn = norm(q), qg = [...new Set(grams(q))];
   const cand = new Map(); const K = 60, M = 300;
-  const qx = await xlate(q);   /* 日本語⇄英語に訳した検索語も一緒に使う（英語で日本語の資料を探せるように） */
-  const qs = qx ? [q, qx] : [q];
-  for (const qq of qs) topK(bm25(qq, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
+  const kw = f.mode === "kw";
+  const pX = kw ? Promise.resolve("") : xlate(q);                                   /* 翻訳と、元の検索語の埋め込みを、同時に始める */
+  const pQ = kw ? null : embedQuery(q).catch(e => e);
+  for (const qq of [q]) topK(bm25(qq, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
+  const qx = await pX; const qs = qx ? [q, qx] : [q];
+  if (qx) topK(bm25(qx, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
   let mode = "keyword", err = "";
   try {
-    if (f.mode === "kw") throw new Error("__kw");
+    if (kw) throw new Error("__kw");
     const dim = IX.dim, Q = IX.Q;
-    for (const qq of qs) {
-      const qv = await embedQuery(qq); const sd = new Float32Array(N).fill(-9);
+    const qvs = await Promise.all([pQ, qx ? embedQuery(qx) : null]);
+    if (qvs[0] instanceof Error) throw qvs[0];
+    for (const qv of qvs) {
+      if (!qv) continue; const sd = new Float32Array(N).fill(-9);
       for (let i = 0; i < N; i++) { if (!mask[i]) continue; let s = 0, o = i * dim; for (let j = 0; j < dim; j++) s += Q[o + j] * qv[j]; sd[i] = s * IX.S[i]; }
       topK(sd, M, (i, s) => s > -5).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
     }
@@ -646,7 +651,8 @@ function renderSeg() {
 function refreshBar() {   // 状態バーの色を、背景色に改めて決め直させる（メニューの幕で灰色になったまま残るのを防ぐ）
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => { const c = m.content, n = m.cloneNode(); n.content = c; m.replaceWith(n); });
 }
-function openDrawer(on) { $("drawer").classList.toggle("open", on); $("dscrim").style.display = on ? "block" : "none"; if (!on) { setTimeout(refreshBar, 50); setTimeout(refreshBar, 400); } if (on) { renderDrawer(); $("dkey").value = CFG.folderKey || ""; $("dmsg").textContent = FMSG; syncFolders(false); if (!NSYNC) showNoteStatus(); } }
+let DRT = 0;
+function openDrawer(on) { const d = $("drawer"); clearTimeout(DRT); if (on) { d.classList.add("anim"); void d.offsetWidth; d.classList.add("open"); } else { d.classList.remove("open"); DRT = setTimeout(() => d.classList.remove("anim"), 300); } $("dscrim").style.display = on ? "block" : "none"; if (!on) { setTimeout(refreshBar, 50); setTimeout(refreshBar, 400); } if (on) { renderDrawer(); $("dkey").value = CFG.folderKey || ""; $("dmsg").textContent = FMSG; syncFolders(false); if (!NSYNC) showNoteStatus(); } }
 function renderDrawer() {
   const box = $("dlist"); box.innerHTML = "";
   if (!FOLDERS.length) { const e = document.createElement("div"); e.className = "dempty"; e.textContent = "まだフォルダがありません。"; box.appendChild(e); }
