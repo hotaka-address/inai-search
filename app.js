@@ -1142,6 +1142,10 @@ async function boot() {
   else setStat("索引がありません。「索引を更新」を押してください。");
   if (resume && resume.q && IX) { $("q").value = resume.q; await run(); if (resume.open && ar === "ok") { const f = IX.files.find(x => x.rel === resume.open.rel && !x.dead); if (f) openFile(f, resume.open.page); } }
 }
+try { history.scrollRestoration = "manual"; } catch (e) {}
+const top0 = () => { if (!document.body.classList.contains("vover") && window.scrollY !== 0) window.scrollTo(0, 0); };   /* 起動直後に画面が少し下へずれていると、状態バーの下で上端がぼやける */
+[0, 150, 500, 1200, 2500].forEach(t => window.addEventListener("load", () => setTimeout(top0, t)));
+window.addEventListener("pageshow", () => { [0, 200, 800].forEach(t => setTimeout(top0, t)); });
 window.addEventListener("load", boot);
 /* スワイプでメニュー: 画面の左端から右へ引くと開き、開いているメニューを左へ引くと閉じる */
 (function () {
