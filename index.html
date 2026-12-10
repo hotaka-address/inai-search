@@ -70,7 +70,9 @@ body.npanel .card .ndate{display:block;font-size:11px;color:var(--mu);margin-top
 #drawer.open{transform:none}#drawer h2{font-size:15px;margin:0 0 4px}.dhint{font-size:12px;color:var(--mu);margin:0 0 12px}
 .drow{display:flex;gap:6px;align-items:center;padding:10px 0;border-top:1px solid var(--bd)}.dname{flex:1;font-weight:600;word-break:break-all}.dname small{color:var(--mu);font-weight:400}.dempty{color:var(--mu);font-size:13px;padding:8px 0}
 #dnew{width:100%;margin-top:14px}
-#addseg button.on{background:var(--ac);color:#fff}#fed{display:none;position:fixed;inset:0;background:var(--bg);z-index:50;flex-direction:column}
+#dadd{display:flex;align-items:center;gap:12px;width:100%;margin:16px 0 18px;padding:18px 16px;border-radius:14px;background:var(--ac);color:#fff;border:0;text-align:left;box-shadow:0 2px 0 rgba(0,0,0,.18)}#dadd:active{transform:translateY(1px)}#dadd span{flex:1;display:flex;flex-direction:column}#dadd b{font-size:16px;font-weight:600}#dadd small{font-size:12px;opacity:.85}#dadd i{font-style:normal;font-size:22px}
+.dsync{margin-top:0!important;padding-top:0!important;border-top:1px solid var(--bd)}.dsync>.dsec{margin:0;padding:15px 2px;display:flex;align-items:center;cursor:pointer;font-weight:500}.dsync>.dsec:after{content:"›";margin-left:auto;color:var(--mu);font-size:18px;transition:transform .15s}.dsync.open>.dsec:after{transform:rotate(90deg)}.dsync>.dbody{display:none;padding:0 2px 14px}.dsync.open>.dbody{display:block}
+#addseg{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px!important}#addseg button{padding:15px 0;font-size:15.5px;border-radius:12px;border:1.5px solid var(--bd);color:var(--mu);background:transparent}#addseg button.on{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}#addseg button.on:before{content:"✓ "}#fed{display:none;position:fixed;inset:0;background:var(--bg);z-index:50;flex-direction:column}
 #fhead{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--bd);background:var(--card)}#ftitle{flex:1;text-align:center;font-weight:600}
 #ftools{padding:10px 12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--bd)}
 #flist{flex:1;overflow:auto;padding:0 12px;-webkit-overflow-scrolling:touch}
@@ -180,7 +182,7 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
  <button id="dshelf" class="shelfbtn"><svg class="shelfico" width="44" height="44"><use href="#ico-shelf"/></svg><span><b>本棚</b><small>本の一覧・GoodNotesリンク・保存</small></span><i>›</i></button>
  <div class="foldercard"><div class="fchead" id="fchead" style="cursor:pointer" title="フォルダを作る"><svg class="shelfico" width="44" height="44"><use href="#ico-folder-c"/></svg><span><b>マイフォルダ</b><small>よく使う本だけを検索の範囲にできます</small></span><i style="margin-left:auto;font-style:normal;color:var(--mu);font-size:22px">＋</i></div>
  <div id="dlist"></div><button id="dnew">＋ フォルダを作る</button></div>
- <button id="dadd" class="sub" style="width:100%;margin:14px 0 0">＋ 資料を追加（Macへ送る）</button>
+ <button id="dadd"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg><span><b>資料を追加</b><small>Macへ送って検索に入れる</small></span><i>›</i></button>
  <div class="dsync"><div class="dsec">PCと同期</div><div class="dhint" style="margin:0 0 6px">PCと共有する（Google Drive経由）。PCとiPadで<b>同じ共有名</b>を入れます。空にすると共有しません。</div>
  <input id="dkey" type="text" placeholder="共有名（例：hota）" style="width:100%"><button class="sub" id="dkeysave" style="margin-top:6px;width:100%">保存して同期</button><div id="dmsg" style="font-size:12px;color:var(--mu);margin-top:6px"></div></div>
  <div class="dsync" id="dnotesec" style="display:none"><div class="dsec">ノート（UpNote）</div><div class="dhint" style="margin:0 0 6px">UpNoteのノートが検索に入っています。Macが自動で更新します（ノートを書いて数分後・毎朝・Macを開いたとき）。急ぐときは下のボタン（Macが起きている必要があります）。</div>
@@ -194,14 +196,14 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 <div id="addp" style="display:none;position:fixed;inset:0;background:var(--bg);z-index:60;flex-direction:column;overflow:auto">
 <div style="display:flex;align-items:center;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--bd);background:var(--card)"><b style="flex:1">資料を追加</b><button class="sub" id="addclose">閉じる</button></div>
 <div style="padding:14px;max-width:640px;width:100%;margin:0 auto;box-sizing:border-box">
-<div class="dhint" style="margin:0 0 8px">選んだ資料を、Googleドライブ経由でMacへ送ります。Macが起きていれば、OCR・振り分け・索引づくりが自動で進みます（症例の名前の資料と、PDF以外の参考書は取り込まれません）。AirDropでもらった資料は、いったん「ファイル」に保存してから選びます。</div>
-<div id="addseg" style="display:flex;gap:6px;margin:8px 0"><button class="sub on" data-c="参考書">参考書</button><button class="sub" data-c="院内資料">院内資料</button><button class="sub" data-c="雑誌">雑誌</button></div>
+<div style="font-size:12px;color:var(--mu);margin:0 0 6px">送る先の区分</div>
+<div id="addseg"><button class="sub on" data-c="参考書">参考書</button><button class="sub" data-c="院内資料">院内資料</button><button class="sub" data-c="雑誌">雑誌</button></div>
 <input id="addfile" type="file" multiple accept=".pdf,application/pdf,.pptx,.docx" style="display:none">
-<button id="addpick" style="width:100%">ファイルを選ぶ</button>
+<button id="addpick" class="sub" style="width:100%;margin-top:12px;padding:16px 0;font-size:15px">ファイルを選ぶ</button>
 <div id="addsel" style="margin:12px 0;font-size:13px"></div>
 <button id="addgo" style="width:100%;display:none">送る</button>
 <div id="addmsg" style="font-size:12.5px;color:var(--mu);margin:10px 0"></div>
-<div style="font-weight:600;margin:16px 0 6px;font-size:13px">Macの処理状況</div><div id="addst" style="font-size:12.5px"></div>
+<div id="addstw" style="display:none"><div style="font-weight:600;margin:22px 0 6px;font-size:13px">処理中の資料</div><div id="addst" style="font-size:12.5px"></div></div>
 </div></div>
 <div id="fed"><div id="fhead"><button class="sub" id="fcancel">キャンセル</button><div id="ftitle">フォルダを作る</div><button id="fsave">保存</button></div>
 <div id="ftools"><input id="fname" type="text" placeholder="フォルダ名（例：当直で使う本）"><input id="fq" type="text" placeholder="本を絞り込む">

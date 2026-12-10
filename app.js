@@ -11,7 +11,7 @@ const isMag = f => f.src === SRC_BOOK && (f.top1 === "雑誌" || f.top1 === "レ
 const grpOf = (f) => isMag(f) ? GRP_RN : f.src;   // 区分: 院内資料 / レジデントノート / 参考書
 
 /* ---------- 資料を追加（iPhone/iPad → Drive「院内検索_追加待ち/<区分>/」→ Macが取り込む） ---------- */
-const ADD_BASE = "院内検索_追加待ち", ADD_STATE = "院内検索_追加状態.json"; let ADD_CAT = "参考書", ADD_FILES = [], ADD_BUSY = false;
+const ADD_BASE = "院内検索_追加待ち", ADD_STATE = "院内検索_追加状態.json"; let ADD_CAT = "参考書", ADD_FILES = [], ADD_BUSY = false, ADD_SENT = [], ADD_TM = 0;
 const fmtSz = n => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
 async function ensureFolder(parent, name) {
   const f = await findChild(parent, name, true); if (f) return f.id;
@@ -38,17 +38,19 @@ async function addSend() {
   ADD_BUSY = true; $("addgo").disabled = true; const m = $("addmsg");
   try {
     const base = await ensureFolder("root", ADD_BASE), cf = await ensureFolder(base, ADD_CAT); let n = 0;
-    for (const f of ADD_FILES) { m.textContent = "送信中 " + (n + 1) + "/" + ADD_FILES.length + "：" + f.name; await uploadFile(cf, f); n++; }
-    m.textContent = n + "件をDriveへ送りました。Macが見つけて取り込みます（数十秒〜）"; ADD_FILES = []; renderAddSel(); setTimeout(showAddState, 30000);
+    for (const f of ADD_FILES) { m.textContent = "送信中 " + (n + 1) + "/" + ADD_FILES.length + "：" + f.name; await uploadFile(cf, f); ADD_SENT.push({ name: f.name, cat: ADD_CAT, t: Date.now() }); n++; }
+    m.textContent = n + "件をDriveへ送りました。Macが見つけて取り込みます（数十秒〜）"; ADD_FILES = []; renderAddSel(); showAddState();
   } catch (e) { m.textContent = "送れませんでした: " + e.message; } finally { ADD_BUSY = false; $("addgo").disabled = false; }
 }
 async function showAddState() {
-  const box = $("addst"); if (!getToken()) { box.textContent = "ログインすると表示されます"; return; }
-  try {
-    const f = await findChild("root", ADD_STATE); if (!f) { box.textContent = "Macの状況はまだありません"; return; }
-    const s = JSON.parse(new TextDecoder().decode(await downloadBuf(f.id)));
-    box.innerHTML = "<div style='color:var(--mu);margin-bottom:4px'>Macの最終確認 " + fmtT(s.mac_check) + "</div>" + (s.items || []).map(i => "<div style='padding:5px 0;border-bottom:1px solid var(--bd)'><b>" + i.name.replace(/[<&]/g, "") + "</b><br><span style='color:var(--mu)'>" + i.cat + (i.dir ? " / " + i.dir.replace(/[<&]/g, "").split("/").join(" / ") : "") + "　" + i.state + (i.sub ? "（" + i.sub.replace(/[<&]/g, "") + "）" : "") + "</span></div>").join("");
-  } catch (e) { box.textContent = "状況を読めません: " + e.message; }
+  const box = $("addst"), w = $("addstw"); const now = Date.now(); ADD_SENT = ADD_SENT.filter(x => now - x.t < 1800000);
+  let items = [];
+  if (getToken()) { try { const f = await findChild("root", ADD_STATE); if (f) items = (JSON.parse(new TextDecoder().decode(await downloadBuf(f.id))).items || []).filter(i => i.from === "iPhone"); } catch (e) {} }
+  const names = new Set(items.map(i => i.name)); ADD_SENT = ADD_SENT.filter(x => !names.has(x.name));
+  const rows = [...ADD_SENT.map(x => ({ name: x.name, cat: x.cat, dir: "", state: "Macが受け取るのを待っています", pct: 0 })), ...items.filter(i => i.state === "待機中" || i.state === "処理中" || ((i.state === "失敗" || i.state === "対象外") && now / 1000 - i.t < 3600))];
+  w.style.display = rows.length ? "" : "none";
+  box.innerHTML = rows.map(i => "<div style='padding:8px 0;border-top:1px solid var(--bd)'><div style='display:flex'><span style='flex:1;font-weight:500'>" + i.name.replace(/[<&]/g, "") + "</span><span style='color:" + (i.state === "失敗" ? "#d1332a" : "var(--mu)") + "'>" + i.state + "</span></div><div style='color:var(--mu)'>" + i.cat + (i.dir ? " / " + i.dir.replace(/[<&]/g, "").split("/").join(" / ") : "") + (i.sub && i.state !== "処理中" ? "（" + i.sub.replace(/[<&]/g, "") + "）" : "") + "</div>" + (i.state === "処理中" || i.state === "待機中" ? "<div style='height:3px;background:var(--seg);border-radius:2px;margin-top:6px'><div style='width:" + (i.pct || 0) + "%;height:3px;background:#22a06b;border-radius:2px'></div></div>" : "") + "</div>").join("");
+  clearTimeout(ADD_TM); if ($("addp").style.display !== "none" && rows.length) ADD_TM = setTimeout(showAddState, 8000);
 }
 function openAdd(on) { $("addp").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); renderAddSel(); showAddState(); } }
 
@@ -1077,6 +1079,7 @@ function bind() {
   $("ftoggle").onclick = () => { $("filters").classList.toggle("open"); updFBadge(); };
   $("dkeysave").onclick = () => { CFG.folderKey = $("dkey").value.trim(); saveCfg(); $("dmsg").textContent = "同期中…"; syncFolders(true); };
   attachSuggest($("q"), $("sugg")); attachSuggest($("vq"), $("vsugg"));
+  document.querySelectorAll(".dsync").forEach(s => { const hd = s.querySelector(".dsec"), b = document.createElement("div"); b.className = "dbody"; while (hd.nextSibling) b.appendChild(hd.nextSibling); s.appendChild(b); hd.onclick = () => s.classList.toggle("open"); });
   $("dadd").onclick = () => openAdd(true); $("addclose").onclick = () => openAdd(false); $("addpick").onclick = () => $("addfile").click(); $("addgo").onclick = addSend;
   $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
   document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
