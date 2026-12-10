@@ -331,14 +331,16 @@ function mergeNotes(man, nm) {
   const nb = man.nchunks, nf = man.files.length;
   return Object.assign({}, man, { nchunks: nb + nm.nchunks, files: man.files.concat(nm.files), shards: man.shards.concat(nm.shards.map(s => Object.assign({}, s, { start: s.start + nb }))), segs: segsOf(man).concat(nm.segs.map(g => Object.assign({}, g, { start: g.start + nb, f0: g.f0 + nf }))) });
 }
+const tick = () => new Promise(r => setTimeout(r, 0));   /* 重い読み込みの合間に画面へ処理を返す */
+let PENDQ = false;
 async function loadIndex() {
   let man = await idbGet("kv", "manifest"); if (!man) return false;
   try { const nm = await idbGet("kv", "nmanifest"); if (nm && nm.files && nm.files.length && nm.dim === man.dim && nm.segs && nm.segs.length) { let ok = true; for (const x of [...nm.shards.flatMap(s => [s.c, s.v]), ...nm.segs.flatMap(g => [g.bm25.terms, g.bm25.post, g.bm25.dl])]) if (!(await idbGet("blobs", x))) ok = false; if (ok) man = mergeNotes(man, nm); } } catch (e) {}
-  setStat("索引を読み込み中…（起動直後は10〜30秒かかります）");
+  setStat("準備中…（読み込みが終わると検索できます。いま検索語を入れても大丈夫です）");
   const dim = man.dim, N = man.nchunks;
   const Q = new Int8Array(N * dim), S = new Float32Array(N);
   for (const sh of man.shards) {
-    const b = await idbGet("blobs", sh.v); if (!b) return false;
+    await tick(); const b = await idbGet("blobs", sh.v); if (!b) return false;
     Q.set(new Int8Array(b.data, 0, sh.n * dim), sh.start * dim);
     S.set(new Float32Array(b.data.slice(sh.n * dim, sh.n * dim + sh.n * 4)), sh.start);
   }
@@ -347,7 +349,7 @@ async function loadIndex() {
   fixChapters(man.files);
   const segs = []; let sumdl = 0; const covs = {};
   for (const sg of segsOf(man)) {
-    const tb = await idbGet("blobs", sg.bm25.terms), pb = await idbGet("blobs", sg.bm25.post), db = await idbGet("blobs", sg.bm25.dl);
+    await tick(); const tb = await idbGet("blobs", sg.bm25.terms), pb = await idbGet("blobs", sg.bm25.post), db = await idbGet("blobs", sg.bm25.dl);
     if (!tb || !pb || !db) return false;
     const terms = JSON.parse(await gunzipText(tb.data)); Object.setPrototypeOf(terms, null);
     segs.push({ start: sg.start, n: sg.n, terms, post: new Uint8Array(pb.data), dl: new Uint16Array(db.data) }); sumdl += sg.bm25.sumdl;
@@ -553,7 +555,7 @@ function updFBadge() {   // 絞り込みを閉じていても、使っている�
 }
 function filters() { return { src: $("src").value, top1: $("t1").value, top2: $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked, mode: curMode() }; }
 async function run() {
-  const q = $("q").value.trim(); if (!q || !IX) return; setStat("検索中…");
+  const q = $("q").value.trim(); if (!q) return; if (!IX) { PENDQ = true; setStat("準備ができたら検索します…"); return; } setStat("検索中…");
   let r; try { r = await search(q, filters()); } catch (e) { setStat("検索エラー: " + e.message); return; }
   setStat(r.total + "件の資料がヒット（上位" + r.results.length + "件）　方式: " + (r.mode === "hybrid" ? "キーワード＋意味検索" : "キーワードのみ" + (r.err ? "（意味検索不可: " + r.err + "）" : "")) + "　" + r.ms + "ms");
   const box = $("res"); box.innerHTML = ""; if (!r.results.length) { box.innerHTML = '<div class="empty">該当なし</div>'; return; }
@@ -1119,13 +1121,14 @@ function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
   $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所";
-  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); setTimeout(loadVocab, 2500);
+  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); setTimeout(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
 }
 async function boot() {
   bind(); if (!matchMedia("(pointer:coarse)").matches) $("q").focus(); window.scrollTo(0, 0); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const ar = handleAuthReturn(); let resume = null;
   try { resume = JSON.parse(sessionStorage.getItem("hs_resume") || "null"); sessionStorage.removeItem("hs_resume"); } catch (e) {}
   if (ar && ar !== "ok") { if (ar === "login_required" || ar === "interaction_required" || ar === "consent_required") { try { localStorage.removeItem("hs_tried"); } catch (e) {} setStat("Googleへのログインが必要です。「索引を更新」か「開く」を押してください。"); } else setStat("ログインに失敗しました: " + ar); }
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));   /* 先に画面を描いてから、裏で読み込む */
   const T0 = performance.now(); let ok = false; try { ok = await loadIndex(); } catch (e) { setStat("索引の読み込みに失敗: " + e.message); }
   if (ok) { afterLoad(); try { console.log("索引の読み込み", Math.round(performance.now() - T0), "ms"); localStorage.setItem("hs_loadms", String(Math.round(performance.now() - T0))); } catch (e) {} }
   else if (!CFG.clientId) { setStat("初回設定: 右上の「設定」でClient IDなどを入れ、「索引を更新」を押してください"); }
@@ -1152,7 +1155,7 @@ window.addEventListener("load", boot);
 })();
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 端末の保存データを、容量不足でも消されにくくする
 /* 別のアプリから戻ったときに画面が拡大されたままになるのを防ぐ（iPadのホーム画面アプリの不具合対策）: 拡大率を固定し直す */
-function resetZoom() { const m = document.getElementById("vpmeta"); if (!m) return; const c = m.content; m.content = "width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,viewport-fit=cover"; setTimeout(() => { m.content = c; window.scrollTo(window.scrollX, window.scrollY); }, 120); }
+function resetZoom() { const m = document.getElementById("vpmeta"); if (!m) return; if (!(window.visualViewport && visualViewport.scale > 1.01)) return;       /* 拡大されていないときは何もしない（起動時の画面のちらつき防止） */ const c = m.content; m.content = "width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,viewport-fit=cover"; setTimeout(() => { m.content = c; window.scrollTo(window.scrollX, window.scrollY); }, 120); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resetZoom(); });
 window.addEventListener("pageshow", resetZoom);
 new MutationObserver(() => document.body.classList.toggle("vopen", $("viewer").style.display === "flex")).observe($("viewer"), { attributes: true, attributeFilter: ["style"] });
