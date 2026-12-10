@@ -336,7 +336,6 @@ let PENDQ = false;
 async function loadIndex() {
   let man = await idbGet("kv", "manifest"); if (!man) return false;
   try { const nm = await idbGet("kv", "nmanifest"); if (nm && nm.files && nm.files.length && nm.dim === man.dim && nm.segs && nm.segs.length) { let ok = true; for (const x of [...nm.shards.flatMap(s => [s.c, s.v]), ...nm.segs.flatMap(g => [g.bm25.terms, g.bm25.post, g.bm25.dl])]) if (!(await idbGet("blobs", x))) ok = false; if (ok) man = mergeNotes(man, nm); } } catch (e) {}
-  setStat("準備中…（読み込みが終わると検索できます。いま検索語を入れても大丈夫です）");
   const dim = man.dim, N = man.nchunks;
   const Q = new Int8Array(N * dim), S = new Float32Array(N);
   for (const sh of man.shards) {
@@ -1120,10 +1119,11 @@ function updNoteUi(has) {
 function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
-  $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所";
+  $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所"; try { localStorage.setItem("hs_info", $("info").textContent); } catch (e) {}
   updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); setTimeout(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
 }
 async function boot() {
+  try { const t = localStorage.getItem("hs_info"); if (t) $("info").textContent = t; } catch (e) {}
   bind(); if (!matchMedia("(pointer:coarse)").matches) $("q").focus(); window.scrollTo(0, 0); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const ar = handleAuthReturn(); let resume = null;
   try { resume = JSON.parse(sessionStorage.getItem("hs_resume") || "null"); sessionStorage.removeItem("hs_resume"); } catch (e) {}
