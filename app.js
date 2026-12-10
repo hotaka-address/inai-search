@@ -1119,15 +1119,15 @@ function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
   $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所";
-  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); loadVocab();
+  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); setTimeout(loadVocab, 2500);
 }
 async function boot() {
-  bind(); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  bind(); if (!matchMedia("(pointer:coarse)").matches) $("q").focus(); window.scrollTo(0, 0); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const ar = handleAuthReturn(); let resume = null;
   try { resume = JSON.parse(sessionStorage.getItem("hs_resume") || "null"); sessionStorage.removeItem("hs_resume"); } catch (e) {}
   if (ar && ar !== "ok") { if (ar === "login_required" || ar === "interaction_required" || ar === "consent_required") { try { localStorage.removeItem("hs_tried"); } catch (e) {} setStat("Googleへのログインが必要です。「索引を更新」か「開く」を押してください。"); } else setStat("ログインに失敗しました: " + ar); }
-  let ok = false; try { ok = await loadIndex(); } catch (e) { setStat("索引の読み込みに失敗: " + e.message); }
-  if (ok) afterLoad();
+  const T0 = performance.now(); let ok = false; try { ok = await loadIndex(); } catch (e) { setStat("索引の読み込みに失敗: " + e.message); }
+  if (ok) { afterLoad(); try { console.log("索引の読み込み", Math.round(performance.now() - T0), "ms"); localStorage.setItem("hs_loadms", String(Math.round(performance.now() - T0))); } catch (e) {} }
   else if (!CFG.clientId) { setStat("初回設定: 右上の「設定」でClient IDなどを入れ、「索引を更新」を押してください"); }
   else if (ar === "ok") { try { if (await syncIndex() && await loadIndex()) afterLoad(); } catch (e) { setStat("取り込み失敗: " + e.message); } }
   else setStat("索引がありません。「索引を更新」を押してください。");
