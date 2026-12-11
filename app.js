@@ -925,6 +925,20 @@ let PDFLIB = null, CUR = null;
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("pdf.jsを読み込めません（ネット接続を確認）")); document.head.appendChild(s); }); }
 let OPEN_OPTS = {};
 function setViewerMode(o) { document.body.classList.toggle("vover", !!o.overlay || window.innerWidth < 900); }
+/* 大きいPDFを、見たいページの近くだけ取って開く。ファイルの大きさは索引から分かるので、サーバーの応答ヘッダーに頼らず、こちらで範囲(Range)を指定して取る */
+async function openRangeDoc(url, size, tok, onStat) {
+  const CH = 1 << 20; let n = 0, got = 0;
+  const get = async (b, e) => {
+    const r = await fetch(url, { headers: { Authorization: "Bearer " + tok, Range: "bytes=" + b + "-" + (Math.min(e, size) - 1) } });
+    if (r.status !== 206 && !(r.status === 200 && b === 0 && size <= CH)) throw new Error("範囲取得不可 " + r.status);
+    const buf = new Uint8Array(await r.arrayBuffer()); n++; got += buf.length; if (onStat) onStat(n, got); return buf;
+  };
+  const first = await get(0, CH);
+  const tr = new pdfjsLib.PDFDataRangeTransport(size, first, false);
+  const tryGet = (b, e, k) => get(b, e).then(buf => tr.onDataRange(b, buf)).catch(() => { if (k < 3) setTimeout(() => tryGet(b, e, k + 1), 800 * (k + 1)); });   /* 電波が途切れても、数回やり直す */
+  tr.requestDataRange = (b, e) => { tryGet(b, e, 0); };
+  return pdfjsLib.getDocument({ range: tr, length: size, rangeChunkSize: CH, disableAutoFetch: true, disableStream: true }).promise;
+}
 async function openFile(f, page, opts) {
   if (f.src === SRC_NOTE) return openNote(f, opts);
   opts = opts || {}; OPEN_OPTS = opts; setViewerMode(opts);
@@ -952,15 +966,15 @@ async function openFile(f, page, opts) {
     if (!window.pdfjsLib) { await loadScript(PDFJS); }
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     const tok = getToken(); const url = API + "files/" + id + "?alt=media"; let doc;
-    const tOpen = performance.now(), slowTm = setTimeout(() => { if (CUR === null || !CUR.doc || CUR.f !== f) $("vstat").textContent = "電波が弱いようです。読み込みに時間がかかっています…"; }, 8000);
-    try { doc = await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
+    const tOpen = performance.now(); const stat = (n, g) => { if (!CUR || CUR.f !== f) $("vstat").textContent = "読み込み中… " + n + "回・" + (g / 1e6).toFixed(1) + " MB"; };
+    try { doc = (f.size && f.size > (2 << 20)) ? await openRangeDoc(url, f.size, tok, stat) : await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
     catch (e) {
       const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "ダウンロード中 " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
       if (blob.size <= RC_ONE) rcStore(f, id, blob);
       doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     }
     if (CUR && CUR.io) CUR.io.disconnect();
-    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; clearTimeout(slowTm); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages));
+    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages));
     const dt = performance.now() - tOpen; if (dt < 4000) setTimeout(() => { if (CUR && CUR.f === f) rcFetch(f, id); }, 3000);   /* 最初のページが速く出たときだけ、裏で全体を取り込む（遅いときは、見ている本の読み込みを邪魔しない） */
   } catch (e) { $("vstat").textContent = "開けません: " + e.message; setStat("開けません: " + e.message); }
 }
