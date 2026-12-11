@@ -1258,6 +1258,14 @@ function pinchZoom(z, cx, cy) {
   box.addEventListener("touchmove", e => { if (!st || e.touches.length !== 2) return; e.preventDefault(); const z0 = CUR.zoom || 1; st.s = Math.min(Math.max(dist(e.touches) / st.d0, 0.5 / z0), 5 / z0); document.getElementById("vpages").style.transform = "scale(" + st.s + ")"; }, { passive: false });
   const end = e => { if (!st || e.touches.length >= 2) return; const o = st; st = null; const wrap = document.getElementById("vpages"); wrap.style.transform = ""; wrap.style.transformOrigin = ""; if (Math.abs(o.s - 1) < 0.03) return; pinchZoom((CUR.zoom || 1) * o.s, o.cx, o.cy); };
   box.addEventListener("touchend", end, { passive: true }); box.addEventListener("touchcancel", end, { passive: true });
+  /* パソコンのトラックパッドのピンチ（Chrome: ctrl付きwheel / Safari: gesture） */
+  let ps = null, ptm = 0;
+  const pvis = (s, cx, cy) => { const wrap = document.getElementById("vpages"), br = wrap.getBoundingClientRect(); if (!ps) ps = { s: 1, cx, cy, ox: cx - br.left, oy: cy - br.top }; wrap.style.transformOrigin = ps.ox + "px " + ps.oy + "px"; const z0 = CUR.zoom || 1; ps.s = Math.min(Math.max(s, 0.5 / z0), 5 / z0); wrap.style.transform = "scale(" + ps.s + ")"; };
+  const pcommit = () => { if (!ps) return; const o = ps; ps = null; const wrap = document.getElementById("vpages"); wrap.style.transform = ""; wrap.style.transformOrigin = ""; if (Math.abs(o.s - 1) < 0.02) return; pinchZoom((CUR.zoom || 1) * o.s, o.cx, o.cy); };
+  document.addEventListener("wheel", e => { if (!e.ctrlKey || !CUR || !CUR.pgs || !$("viewer").contains(e.target)) return; e.preventDefault(); pvis((ps ? ps.s : 1) * Math.exp(-e.deltaY * 0.01), ps ? ps.cx : e.clientX, ps ? ps.cy : e.clientY); clearTimeout(ptm); ptm = setTimeout(pcommit, 160); }, { passive: false, capture: true });
+  box.addEventListener("gesturestart", e => { if (!CUR || !CUR.pgs) return; e.preventDefault(); ps = null; pvis(1, e.clientX, e.clientY); });
+  box.addEventListener("gesturechange", e => { if (!CUR || !CUR.pgs) return; e.preventDefault(); pvis(e.scale, ps ? ps.cx : e.clientX, ps ? ps.cy : e.clientY); });
+  box.addEventListener("gestureend", e => { e.preventDefault(); pcommit(); });
 })();
 function setZoom(z) { if (!CUR) return; const n = CUR.n; CUR.zoom = z; buildPages(n); }
 
@@ -1388,7 +1396,7 @@ async function noteSyncNow() {
 }
 
 /* ---------- 設定 ---------- */
-const APPV = "hs-v144";
+const APPV = "hs-v145";
 async function showVer() { let c = ""; try { c = (await caches.keys()).filter(k => /^hs-v/.test(k)).sort().join(", "); } catch (e) {} const el = $("s_ver"); if (el) el.textContent = "表示中のアプリ: " + APPV + (c ? "　／　保存済みの版: " + c : ""); }
 function openSettings() { showVer();
   $("s_cid").value = CFG.clientId; $("s_key").value = CFG.geminiKey; $("s_fold").value = CFG.indexFolder; $("s_rh").value = CFG.rootHosp; $("s_rb").value = CFG.rootBook; $("s_fake").checked = CFG.fake; $("s_hint").value = CFG.loginHint || "";
