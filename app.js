@@ -1380,7 +1380,7 @@ async function noteSyncNow() {
 }
 
 /* ---------- 設定 ---------- */
-const APPV = "hs-v141";
+const APPV = "hs-v142";
 async function showVer() { let c = ""; try { c = (await caches.keys()).filter(k => /^hs-v/.test(k)).sort().join(", "); } catch (e) {} const el = $("s_ver"); if (el) el.textContent = "表示中のアプリ: " + APPV + (c ? "　／　保存済みの版: " + c : ""); }
 function openSettings() { showVer();
   $("s_cid").value = CFG.clientId; $("s_key").value = CFG.geminiKey; $("s_fold").value = CFG.indexFolder; $("s_rh").value = CFG.rootHosp; $("s_rb").value = CFG.rootBook; $("s_fake").checked = CFG.fake; $("s_hint").value = CFG.loginHint || "";
@@ -1447,7 +1447,7 @@ function afterLoad() {
 }
 async function boot() {
   try { const t = localStorage.getItem("hs_info"); if (t) $("info").textContent = t; } catch (e) {}
-  bind(); if (!matchMedia("(pointer:coarse)").matches) $("q").focus(); window.scrollTo(0, 0); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  bind(); if (!matchMedia("(pointer:coarse)").matches) $("q").focus(); window.scrollTo(0, 0); await loadSaved(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); navigator.serviceWorker.addEventListener("message", e => { if (e.data !== "newver" || $("newver")) return; const b = document.createElement("div"); b.id = "newver"; b.textContent = "新しい版があります　タップで更新"; b.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 8px);z-index:2000;background:#5046e5;color:#fff;padding:9px 16px;border-radius:20px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.25)"; b.onclick = () => location.reload(); document.body.appendChild(b); });
   const ar = handleAuthReturn(); let resume = null;
   try { resume = JSON.parse(sessionStorage.getItem("hs_resume") || "null"); sessionStorage.removeItem("hs_resume"); } catch (e) {}
   if (ar && ar !== "ok") { if (ar === "login_required" || ar === "interaction_required" || ar === "consent_required") { try { localStorage.removeItem("hs_tried"); } catch (e) {} setStat("Googleへのログインが必要です。「索引を更新」か「開く」を押してください。"); } else setStat("ログインに失敗しました: " + ar); }
