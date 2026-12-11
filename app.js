@@ -656,19 +656,26 @@ async function favThumb(x, f) {
   try { const r = await fetch(url); if (r.ok) { const b = await r.blob(); idbPut("kv", "favth:" + x.rel, b).catch(() => {}); const u = URL.createObjectURL(b); FTH.set(x.rel, u); return u; } } catch (e) {}
   return url;
 }
+function bindFavItem(it, x) {
+  let tm = 0, lp = false;
+    it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(ev => it.addEventListener(ev, () => clearTimeout(tm), { passive: true }));
+    it.onclick = () => { if (lp) { lp = false; return; } openFav(x); };
+    it.oncontextmenu = e => { e.preventDefault(); if (confirm("「" + x.name + "」を、よく使うから外しますか？")) { FAV = FAV.filter(y => y !== x); saveFav(); } };
+}
 function drawFav() {
-  const bar = $("favbar"); if (!bar) return; const row = $("favrow"); row.innerHTML = "";
+  const bar = $("favbar"); if (!bar) return; bar.style.visibility = "visible"; const row = $("favrow");
+  if (row.dataset.pre && FAV.length && FAV.every(x => FIMG[x.rel]) && row.children.length === FAV.length + 1) {   /* 起動の最初に描いた棚が最新なら、作り直さず、操作だけ付ける（ちらつき防止） */
+    FAV.forEach((x, i) => bindFavItem(row.children[i], x)); row.lastChild.onclick = () => $("favfile").click(); row.dataset.pre = ""; $("favhint").style.display = "none"; return;
+  }
+  row.dataset.pre = ""; row.innerHTML = "";
   FAV.forEach(x => {
     const it = document.createElement("div"); it.className = "fit"; const f = favFile(x);
     let cv; if (FIMG[x.rel]) { cv = document.createElement("img"); cv.src = FIMG[x.rel]; cv.alt = ""; if (!/^data:/.test(FIMG[x.rel])) cv.onerror = () => { delete FIMG[x.rel]; saveFimg(); drawFav(); }; } else if (f && x.k === "i") cv = coverEl(f, null); else { cv = document.createElement("div"); cv.className = "cv0"; cv.textContent = (x.ext || "").toUpperCase(); }
     cv.className = cv.tagName === "IMG" ? "fcvi" : "fcv0i"; cv.onclick = null; if (cv.tagName === "IMG" && !FIMG[x.rel]) cacheFavImg(x.rel, cv.src);
     if (cv.tagName !== "IMG") favThumb(x, f).then(u => { if (u && cv.isConnected) { cacheFavImg(x.rel, u); const im = document.createElement("img"); im.className = "fcvi"; im.src = u; im.alt = ""; im.onerror = () => im.replaceWith(cv); cv.replaceWith(im); } }).catch(() => {});
     const nm = document.createElement("div"); nm.className = "fnm"; nm.textContent = x.name.replace(/\.[^.]+$/, "");
-    it.append(cv, nm); let tm = 0, lp = false;
-    it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
-    ["touchend", "touchmove", "touchcancel"].forEach(ev => it.addEventListener(ev, () => clearTimeout(tm), { passive: true }));
-    it.onclick = () => { if (lp) { lp = false; return; } openFav(x); };
-    it.oncontextmenu = e => { e.preventDefault(); if (confirm("「" + x.name + "」を、よく使うから外しますか？")) { FAV = FAV.filter(y => y !== x); saveFav(); } };
+    it.append(cv, nm); bindFavItem(it, x);
     row.appendChild(it);
   });
   const ad = document.createElement("div"); ad.className = "fit fadd"; ad.innerHTML = '<div class="fcv0i">＋</div>'; ad.onclick = () => $("favfile").click(); row.appendChild(ad);
