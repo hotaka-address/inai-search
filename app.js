@@ -389,7 +389,12 @@ function topK(scores, k, valid) {
   if (idx.length > k) { idx.sort((a, b) => scores[b] - scores[a]); idx.length = k; } else idx.sort((a, b) => scores[b] - scores[a]);
   return idx;
 }
-async function embedQuery(q) {
+const EMBC = new Map();
+function embedQuery(q) {   /* 同じ検索語は1回だけ送る（弱い電波で遅れたとき、あとから結果を足す際にも使い回す） */
+  if (EMBC.has(q)) return EMBC.get(q);
+  const p = embedQuery0(q); EMBC.set(q, p); p.catch(() => EMBC.delete(q)); if (EMBC.size > 40) EMBC.delete(EMBC.keys().next().value); return p;
+}
+async function embedQuery0(q) {
   if (CFG.fake) return fakeEmbed(q, IX.dim);
   if (!CFG.geminiKey) throw new Error("Geminiキー未設定");
   const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent", {
@@ -426,25 +431,28 @@ async function search(q, f) {
   const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = fm[IX.fid[i]];
   const qn = norm(q), qg = [...new Set(grams(q))];
   const cand = new Map(); const K = 60, M = 300;
-  const kw = f.mode === "kw";
-  const pX = kw ? Promise.resolve("") : xlate(q);                                   /* 翻訳と、元の検索語の埋め込みを、同時に始める */
-  const pQ = kw ? null : embedQuery(q).catch(e => e);
+  const off = navigator.onLine === false, kw = f.mode === "kw" || off, LATE = { late: 1 }; let late = false;
+  const slow = p => f.wait ? p : Promise.race([p, new Promise(r => setTimeout(() => r(LATE), 2500))]);   /* 電波が弱くて2.5秒返らなければ、先にキーワードの結果を出す */
+  const pX = kw ? Promise.resolve("") : slow(xlate(q));                             /* 翻訳と、元の検索語の埋め込みを、同時に始める */
+  const pQ = kw ? null : slow(embedQuery(q).catch(e => e));
   for (const qq of [q]) topK(bm25(qq, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
-  const qx = await pX; const qs = qx ? [q, qx] : [q];
+  let qx = await pX; if (qx === LATE) { qx = ""; late = true; } const qs = qx ? [q, qx] : [q];
   if (qx) topK(bm25(qx, mask), M, (i, s) => s > 0).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
   let mode = "keyword", err = "";
   try {
     if (kw) throw new Error("__kw");
     const dim = IX.dim, Q = IX.Q;
-    const qvs = await Promise.all([pQ, qx ? embedQuery(qx) : null]);
+    const qvs = await Promise.all([pQ, qx ? slow(embedQuery(qx)) : null]);
+    if (qvs[0] === LATE) { late = true; throw new Error("__late"); }
     if (qvs[0] instanceof Error) throw qvs[0];
+    if (qvs[1] === LATE) { late = true; qvs[1] = null; }
     for (const qv of qvs) {
-      if (!qv) continue; const sd = new Float32Array(N).fill(-9);
+      if (!qv || qv instanceof Error) continue; const sd = new Float32Array(N).fill(-9);
       for (let i = 0; i < N; i++) { if (!mask[i]) continue; let s = 0, o = i * dim; for (let j = 0; j < dim; j++) s += Q[o + j] * qv[j]; sd[i] = s * IX.S[i]; }
       topK(sd, M, (i, s) => s > -5).forEach((i, r) => cand.set(i, (cand.get(i) || 0) + 1 / (K + r + 1)));
     }
     mode = "hybrid";
-  } catch (e) { err = e.message === "__kw" ? "" : String(e.message || e); if (e.message === "__kw") mode = "kwonly"; }
+  } catch (e) { err = (e.message === "__kw" || e.message === "__late") ? "" : String(e.message || e); if (e.message === "__kw") mode = "kwonly"; }
   const byf = new Map();
   for (const [i, s] of cand) { const fi = IX.fid[i]; if (!byf.has(fi)) byf.set(fi, []); byf.get(fi).push([s, i]); }
   const res = [];
@@ -463,7 +471,7 @@ async function search(q, f) {
     for (const [, i] of lst.slice(1, 12)) { if (others.length >= 4) break; const c = await chunkAt(i); const k = c[1] + ":" + c[2]; if (!seen.has(k)) { seen.add(k); others.push({ loc: locLabel(c[1], c[2]), page: (c[1] === "p" || c[1] === "s") ? c[2] : 0 }); } }
     out.push({ file: x, score: Math.round(100 * sc / mx), loc: locLabel(best[1], best[2]), page: best[1] === "p" ? best[2] : (best[1] === "s" ? best[2] : 0), snip: snippet(best[3], qx ? q + " " + qx : q), others });
   }
-  return { results: out, total: res.length, mode, err, ms: Math.round(performance.now() - t0), terms: (qx ? q + " " + qx : q).split(/[\s　]+/).filter(Boolean) };
+  return { results: out, total: res.length, mode, err, late, offline: off, ms: Math.round(performance.now() - t0), terms: (qx ? q + " " + qx : q).split(/[\s　]+/).filter(Boolean) };
 }
 
 /* ---------- 開いている本の中だけを検索（索引を使う。キーワード＋意味検索） ---------- */
@@ -570,10 +578,14 @@ function updFBadge() {   // 絞り込みを閉じていても、使っている�
   b.textContent = "絞り込み" + (n ? "（" + n + "件適用中）" : "") + (open ? " ▴" : " ▾"); b.classList.toggle("on", n > 0);
 }
 function filters() { return { src: $("src").value, top1: T1FLAT || $("t1").value, top2: T1FLAT ? $("t1").value : $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked, mode: curMode() }; }
-async function run() {
-  const q = $("q").value.trim(); if (!q) return; if (!IX) { PENDQ = true; setStat("準備ができたら検索します…"); return; } setStat("検索中…");
-  let r; try { r = await search(q, filters()); } catch (e) { setStat("検索エラー: " + e.message); return; }
-  setStat(r.total + "件の資料がヒット（上位" + r.results.length + "件）　方式: " + (r.mode === "hybrid" ? "キーワード＋意味検索" : "キーワードのみ" + (r.err ? "（意味検索不可: " + r.err + "）" : "")) + "　" + r.ms + "ms");
+let RUNSEQ = 0;
+async function run(o) {
+  o = o || {}; const q = $("q").value.trim(); if (!q) return; if (!IX) { PENDQ = true; setStat("準備ができたら検索します…"); return; }
+  const my = o.late ? RUNSEQ : ++RUNSEQ, fl = filters(), key = q + JSON.stringify(fl); if (!o.late) setStat("検索中…");
+  let r; try { r = await search(q, o.late ? Object.assign({ wait: true }, fl) : fl); } catch (e) { if (!o.late) setStat("検索エラー: " + e.message); return; }
+  if (my !== RUNSEQ || (o.late && (q + JSON.stringify(filters()) !== key || document.querySelector("#res .card.sel") || $("viewer").style.display === "flex"))) return;   /* 待っている間に、検索や操作が変わっていたら、差し替えない */
+  setStat(r.total + "件の資料がヒット（上位" + r.results.length + "件）　方式: " + (r.mode === "hybrid" ? "キーワード＋意味検索" : "キーワードのみ" + (r.offline ? "（オフライン）" : r.late ? "（電波が弱いため、意味検索を待っています…）" : r.err ? "（意味検索不可: " + r.err + "）" : "")) + "　" + r.ms + "ms");
+  if (r.late && !o.late) setTimeout(() => { if (my === RUNSEQ) run({ late: true }); }, 0);
   const box = $("res"); box.innerHTML = ""; if (!r.results.length) { box.innerHTML = '<div class="empty">該当なし</div>'; return; }
   const wide = () => window.matchMedia("(min-width:900px)").matches;
   r.results.forEach((x, i) => {
@@ -940,6 +952,7 @@ async function openFile(f, page, opts) {
     if (!window.pdfjsLib) { await loadScript(PDFJS); }
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     const tok = getToken(); const url = API + "files/" + id + "?alt=media"; let doc;
+    const tOpen = performance.now(), slowTm = setTimeout(() => { if (CUR === null || !CUR.doc || CUR.f !== f) $("vstat").textContent = "電波が弱いようです。読み込みに時間がかかっています…"; }, 8000);
     try { doc = await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
     catch (e) {
       const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "ダウンロード中 " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
@@ -947,7 +960,8 @@ async function openFile(f, page, opts) {
       doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     }
     if (CUR && CUR.io) CUR.io.disconnect();
-    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; rcFetch(f, id); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages));
+    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; clearTimeout(slowTm); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages));
+    const dt = performance.now() - tOpen; if (dt < 4000) setTimeout(() => { if (CUR && CUR.f === f) rcFetch(f, id); }, 3000);   /* 最初のページが速く出たときだけ、裏で全体を取り込む（遅いときは、見ている本の読み込みを邪魔しない） */
   } catch (e) { $("vstat").textContent = "開けません: " + e.message; setStat("開けません: " + e.message); }
 }
 /* 連続スクロール表示: 全ページ分の枠を作り、画面の近くのページだけ描画する */
@@ -1230,11 +1244,12 @@ function updNoteUi(has) {
   if (!has && op) op.remove();
   const sec = $("dnotesec"); if (sec) sec.style.display = has ? "" : "none"; renderSeg();
 }
+function idleDo(fn, ms) { setTimeout(() => { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 5000 }); else fn(); }, ms); }   /* 画面が落ち着いてから実行 */
 function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
   $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所"; try { localStorage.setItem("hs_info", $("info").textContent); } catch (e) {}
-  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); syncFolders(false); setTimeout(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
+  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); idleDo(() => syncFolders(false), 4000); idleDo(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
 }
 async function boot() {
   try { const t = localStorage.getItem("hs_info"); if (t) $("info").textContent = t; } catch (e) {}
