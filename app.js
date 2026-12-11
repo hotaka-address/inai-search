@@ -639,7 +639,7 @@ function modeMap() { try { return JSON.parse(localStorage.getItem("hs_mode") || 
 function curMode() { return modeMap()[$("src").value] || "sem"; }
 function markMode() { const m = curMode(); document.querySelectorAll("#mmode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); }
 function initMode() { document.querySelectorAll("#mmode button").forEach(b => b.onclick = () => { const M = modeMap(); M[$("src").value] = b.dataset.m; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }); markMode(); }
-function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); }
+function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); placePill(); }
 /* ---------- 区分タブ: 並べ替え・表示/非表示・長押しメニュー・起動時のタブ ---------- */
 const TABK = "hs_tabs";
 const tabPrefs = () => { try { return Object.assign({ order: [], hidden: [], start: SRC_BOOK }, JSON.parse(localStorage.getItem(TABK) || "{}")); } catch (e) { return { order: [], hidden: [], start: SRC_BOOK }; } };
@@ -649,8 +649,17 @@ function tabList() {   /* いまある全部のタブ（値と名前）を、保
   const idx = v => { const i = p.order.indexOf(v); return i < 0 ? 1e6 + all.findIndex(x => x.v === v) : i; };
   return all.sort((x, y) => idx(x.v) - idx(y.v));
 }
+let SEGPILL = null;
+function placePill(noAnim) {   /* 選択中のタブの下で、白い丸みの板がすべるように動く */
+  const p = SEGPILL, b = document.querySelector("#seg button.on"); if (!p) return; if (!b || !b.offsetWidth) { p.style.opacity = 0; return; }
+  const first = p.classList.contains("np") && !p.dataset.set; if (noAnim || first) p.classList.add("np");
+  p.style.opacity = 1; p.style.width = b.offsetWidth + "px"; p.style.height = b.offsetHeight + "px"; p.style.top = b.offsetTop + "px"; p.style.transform = "translateX(" + b.offsetLeft + "px)"; p.dataset.set = 1;
+  if (p.classList.contains("np") && !noAnim) requestAnimationFrame(() => requestAnimationFrame(() => p.classList.remove("np")));
+  if (noAnim) { void p.offsetWidth; requestAnimationFrame(() => p.classList.remove("np")); }
+}
+window.addEventListener("resize", () => placePill(true));
 function renderSeg() {
-  const sel = $("src"), seg = $("seg"); seg.innerHTML = "";
+  const sel = $("src"), seg = $("seg"); seg.innerHTML = ""; if (!SEGPILL) { SEGPILL = document.createElement("div"); SEGPILL.className = "segpill np"; } seg.appendChild(SEGPILL);
   [...sel.options].filter(o => o.value.startsWith("f:")).forEach(o => o.remove());
   FOLDERS.forEach(f => { const o = document.createElement("option"); o.value = "f:" + f.id; o.textContent = f.name; sel.appendChild(o); });
   if (![...sel.options].some(o => o.value === sel.value)) sel.value = "";
@@ -672,19 +681,23 @@ function tabPress(e, b, t) {   /* 長押しで持ち上げ → そのまま指�
   if (e.button > 0) return; const seg = $("seg"), pid = e.pointerId, sx = e.clientX, sy = e.clientY; let lifted = false, moved = false, tm = 0, grab = 0;
   const place = x => { b.style.transform = ""; const cur = b.getBoundingClientRect().left; b.style.transform = "translateX(" + (x - grab - cur) + "px) scale(1.06)"; };
   let last = sx;
-  const lift = () => { lifted = true; LIFT = b; b._lp = true; grab = sx - b.getBoundingClientRect().left; b.classList.add("drag"); try { b.setPointerCapture(pid); } catch (x) {} if (navigator.vibrate) navigator.vibrate(8); };
+  const lift = () => { lifted = true; LIFT = b; b._lp = true; grab = sx - b.getBoundingClientRect().left; seg.classList.add("dragging"); b.classList.add("drag"); b.style.transition = "box-shadow .15s ease"; place(sx); try { b.setPointerCapture(pid); } catch (x) {} if (navigator.vibrate) navigator.vibrate(8); };
   tm = setTimeout(lift, 450);
   const mv = ev => {
     if (!lifted) { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) { clearTimeout(tm); end(true); } return; }
     if (Math.abs(ev.clientX - sx) > 6) moved = true; last = ev.clientX; place(last);
     const kids = [...seg.children].filter(k => k !== b && k.dataset.v !== undefined), br = b.getBoundingClientRect(), bc = br.left + br.width / 2;
     const after = kids.find(k => { const r = k.getBoundingClientRect(); return bc < r.left + r.width / 2; }), nxt = after || seg.querySelector(".tabedit");
-    if (nxt !== b.nextSibling) { seg.insertBefore(b, nxt); place(last); }
+    if (nxt !== b.nextSibling) {
+      const old = new Map(kids.map(k => [k, k.getBoundingClientRect().left])); seg.insertBefore(b, nxt); place(last);
+      kids.forEach(k => { const d = old.get(k) - k.getBoundingClientRect().left; if (d) { k.style.transition = "none"; k.style.transform = "translateX(" + d + "px)"; void k.offsetWidth; k.style.transition = "transform .22s cubic-bezier(.3,.9,.3,1)"; k.style.transform = ""; setTimeout(() => { k.style.transition = ""; }, 260); } });
+    }
     const sr = seg.getBoundingClientRect(); if (ev.clientX > sr.right - 40) seg.scrollLeft += 8; else if (ev.clientX < sr.left + 40) seg.scrollLeft -= 8;
   };
   function end(cancel) {
     clearTimeout(tm); b.removeEventListener("pointermove", mv); b.removeEventListener("pointerup", up); b.removeEventListener("pointercancel", up); LIFT = null;
-    b.classList.remove("drag"); b.style.transform = "";
+    if (lifted) { const cur = b.style.transform; b.classList.remove("drag"); b.classList.add("settle"); b.style.transition = "none"; b.style.transform = cur; void b.offsetWidth; b.style.transition = "transform .22s cubic-bezier(.3,.9,.3,1)"; b.style.transform = ""; setTimeout(() => { b.style.transition = ""; b.classList.remove("settle"); }, 260); }
+    seg.classList.remove("dragging"); placePill(true);
     if (lifted && moved) { const vis = [...seg.children].filter(k => k.dataset.v !== undefined).map(k => k.dataset.v), p = tabPrefs(), rest = tabList().map(x => x.v).filter(v => !vis.includes(v)); p.order = [...vis, ...rest]; saveTabPrefs(p); }
     else if (lifted && !cancel) tabMenu(t, b);
     if (!lifted) b._lp = false;
