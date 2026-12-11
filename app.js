@@ -626,8 +626,18 @@ const isFav = rel => FAV.some(x => x.rel === rel);
 function toggleFav(f) { const i = FAV.findIndex(x => x.rel === f.rel); if (i >= 0) FAV.splice(i, 1); else FAV.unshift({ k: "i", rel: f.rel, name: f.name, ext: f.ext }); saveFav(); }
 function favFile(x) { if (x.k === "i") return IX && IX.files.find(f => f.rel === x.rel && !f.dead); return { rel: x.rel, name: x.name, ext: x.ext, path: x.name, src: "fav", size: x.size }; }
 function openFav(x) {
-  if (x.k === "u") { pathCache.set(x.rel, x.id); if (x.ext === "pdf") openFile(favFile(x), 1, { overlay: true }); else window.open("https://drive.google.com/file/d/" + x.id + "/view", "_blank"); return; }
+  if (x.k === "u") { pathCache.set(x.rel, x.id); if (x.ext === "pdf") openFile(favFile(x), 1, { overlay: true }); else window.open("https://drive.google.com/file/d/" + x.id + "/preview", "_blank"); return; }
   const f = favFile(x); if (!f) { setStat("この資料は、いまの索引にありません"); return; } openFile(f, 1, { overlay: true });
+}
+const FTH = new Map();   /* 先頭ページの小さな画像（Driveが作るサムネイル）。表紙のない資料のアイコンにする */
+async function favThumb(x, f) {
+  if (FTH.has(x.rel)) return FTH.get(x.rel);
+  const bl = await idbGet("kv", "favth:" + x.rel).catch(() => null); if (bl) { const u = URL.createObjectURL(bl); FTH.set(x.rel, u); return u; }
+  if (!getToken()) return "";
+  const id = x.k === "u" ? x.id : await resolveDriveId(f); const d = await driveJSON("files/" + id, { fields: "thumbnailLink" });
+  if (!d.thumbnailLink) return ""; const url = d.thumbnailLink.replace(/=s\d+$/, "=s240");
+  try { const r = await fetch(url); if (r.ok) { const b = await r.blob(); idbPut("kv", "favth:" + x.rel, b).catch(() => {}); const u = URL.createObjectURL(b); FTH.set(x.rel, u); return u; } } catch (e) {}
+  return url;
 }
 function drawFav() {
   const bar = $("favbar"); if (!bar) return; const row = $("favrow"); row.innerHTML = "";
@@ -635,6 +645,7 @@ function drawFav() {
     const it = document.createElement("div"); it.className = "fit"; const f = favFile(x);
     let cv; if (f && x.k === "i") cv = coverEl(f, null); else { cv = document.createElement("div"); cv.className = "cv0"; cv.textContent = (x.ext || "").toUpperCase(); }
     cv.className = cv.tagName === "IMG" ? "fcvi" : "fcv0i"; cv.onclick = null;
+    if (cv.tagName !== "IMG") favThumb(x, f).then(u => { if (u && cv.isConnected) { const im = document.createElement("img"); im.className = "fcvi"; im.src = u; im.alt = ""; im.onerror = () => im.replaceWith(cv); cv.replaceWith(im); } }).catch(() => {});
     const nm = document.createElement("div"); nm.className = "fnm"; nm.textContent = x.name.replace(/\.[^.]+$/, "");
     it.append(cv, nm); let tm = 0, lp = false;
     it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
@@ -652,7 +663,7 @@ async function favUpload(files) {
   const hint = $("favhint"); hint.style.display = ""; try {
     const dir = await ensureFolder("root", "院内検索_よく使う"); let n = 0;
     for (const f of files) { hint.textContent = "送信中 " + (n + 1) + "/" + files.length + "：" + f.name; const id = await uploadFile(dir, f); if (id) FAV.unshift({ k: "u", rel: "fav:" + id, id, name: f.name, ext: (f.name.split(".").pop() || "").toLowerCase(), size: f.size }); n++; }
-    hint.textContent = ""; saveFav();
+    hint.textContent = ""; saveFav(); setTimeout(drawFav, 10000);   /* サムネイルが出来るまで少し待って、もう一度 */
   } catch (e) { hint.textContent = "送れませんでした: " + e.message; }
 }
 function favVis() {   /* キーボード・本・ノート・メニュー・設定が出ているあいだは隠す */
@@ -698,7 +709,7 @@ function openGN(f, page, web) {
 }
 function setVdrive(f) { const b = $("vdrive"); b.style.display = gnLink(f) ? "" : "none"; b.textContent = "GoodNotesで開く"; b.onclick = () => openGN(f, CUR && CUR.n); }
 async function openInDrive(f) {
-  try { const id = await resolveDriveId(f); window.open("https://drive.google.com/file/d/" + id + "/view", "_blank"); } catch (e) { setStat(e.message); }
+  try { const id = await resolveDriveId(f); window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); } catch (e) { setStat(e.message); }
 }
 
 /* ---------- マイフォルダ（よく使う本だけを検索するための自分用フォルダ。この端末に保存） ---------- */
@@ -998,7 +1009,7 @@ async function openFile(f, page, opts) {
   }
   try {
     await needToken(resume); const id = await resolveDriveId(f);
-    if (f.ext !== "pdf") { window.open("https://drive.google.com/file/d/" + id + "/view", "_blank"); return; }
+    if (f.ext !== "pdf") { window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); return; }
     $("viewer").style.display = "flex"; $("vtitle").textContent = f.name; $("vstat").textContent = "読み込み中…"; $("vsave").textContent = saveLabel(f); setVdrive(f);
     if (!window.pdfjsLib) { await loadScript(PDFJS); }
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
