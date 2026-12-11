@@ -926,6 +926,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
 let OPEN_OPTS = {};
 function setViewerMode(o) { document.body.classList.toggle("vover", !!o.overlay || window.innerWidth < 900); }
 /* 大きいPDFを、見たいページの近くだけ取って開く。ファイルの大きさは索引から分かるので、サーバーの応答ヘッダーに頼らず、こちらで範囲(Range)を指定して取る */
+let RTASK = null;
 async function openRangeDoc(url, size, tok, onStat) {
   const CH = 1 << 20; let n = 0, got = 0;
   const get = async (b, e) => {
@@ -937,7 +938,7 @@ async function openRangeDoc(url, size, tok, onStat) {
   const tr = new pdfjsLib.PDFDataRangeTransport(size, first, false);
   const tryGet = (b, e, k) => get(b, e).then(buf => tr.onDataRange(b, buf)).catch(() => { if (k < 3) setTimeout(() => tryGet(b, e, k + 1), 800 * (k + 1)); });   /* 電波が途切れても、数回やり直す */
   tr.requestDataRange = (b, e) => { tryGet(b, e, 0); };
-  return pdfjsLib.getDocument({ range: tr, length: size, rangeChunkSize: CH, disableAutoFetch: true, disableStream: true }).promise;
+  RTASK = pdfjsLib.getDocument({ range: tr, length: size, rangeChunkSize: CH, disableAutoFetch: true, disableStream: true }); return RTASK.promise;
 }
 async function openFile(f, page, opts) {
   if (f.src === SRC_NOTE) return openNote(f, opts);
@@ -967,9 +968,12 @@ async function openFile(f, page, opts) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     const tok = getToken(); const url = API + "files/" + id + "?alt=media"; let doc;
     const tOpen = performance.now(); const stat = (n, g) => { if (!CUR || CUR.f !== f) $("vstat").textContent = "読み込み中… " + n + "回・" + (g / 1e6).toFixed(1) + " MB"; };
-    try { doc = (f.size && f.size > (2 << 20)) ? await openRangeDoc(url, f.size, tok, stat) : await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
+    let rnote = "";
+    const rangeTry = async () => { const d = await openRangeDoc(url, f.size, tok, stat); const pn = Math.min(Math.max(page || 1, 1), d.numPages); await (await d.getPage(pn)).getOperatorList(); return d; };   /* 目的のページまで実際に読めることを確かめる */
+    try { doc = (f.size && f.size > (2 << 20)) ? await Promise.race([rangeTry(), new Promise((_, rej) => setTimeout(() => rej(new Error("時間切れ")), 20000))]) : await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
     catch (e) {
-      const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "ダウンロード中 " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
+      rnote = e.message || String(e); try { if (RTASK) RTASK.destroy(); } catch (x) {} RTASK = null;
+      const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "全体をダウンロード中（部分取得: " + rnote + "） " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
       if (blob.size <= RC_ONE) rcStore(f, id, blob);
       doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     }
@@ -1227,6 +1231,7 @@ function bind() {
   $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
   document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
+  try { if (localStorage.getItem("hs_hasnote") === "1" && ![...$("src").options].some(o => o.value === SRC_NOTE)) { const o = document.createElement("option"); o.value = SRC_NOTE; o.textContent = "UpNote"; $("src").appendChild(o); } } catch (e) {}   /* 前回ノートがあったなら、最初からUpNoteのタブを出しておく（あとから現れて組み変わるのを防ぐ） */
   loadFolders(); renderSeg(); { const p0 = tabPrefs(); $("src").value = [...$("src").options].some(o => o.value === p0.start) ? p0.start : "参考書"; } renderSeg(); /* 起動時のタブ（既定は参考書） */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
   initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
   $("t1").onchange = () => { if (T1FLAT) { if ($("q").value) run(); return; } const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
@@ -1254,9 +1259,10 @@ function bind() {
 /* ノートが索引に入っている端末だけ、「ノート」の範囲タブと同期ボタンを出す（友達の端末には出さない） */
 function updNoteUi(has) {
   const sel = $("src"), op = [...sel.options].find(o => o.value === SRC_NOTE);
-  if (has && !op) { const o = document.createElement("option"); o.value = SRC_NOTE; o.textContent = "UpNote"; sel.appendChild(o); }
-  if (!has && op) op.remove();
-  const sec = $("dnotesec"); if (sec) sec.style.display = has ? "" : "none"; renderSeg();
+  let ch = false; if (has && !op) { const o = document.createElement("option"); o.value = SRC_NOTE; o.textContent = "UpNote"; sel.appendChild(o); ch = true; }
+  if (!has && op) { op.remove(); ch = true; }
+  try { localStorage.setItem("hs_hasnote", has ? "1" : "0"); } catch (e) {}
+  const sec = $("dnotesec"); if (sec) sec.style.display = has ? "" : "none"; if (ch) renderSeg();
 }
 function idleDo(fn, ms) { setTimeout(() => { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 5000 }); else fn(); }, ms); }   /* 画面が落ち着いてから実行 */
 function afterLoad() {
