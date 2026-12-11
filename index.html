@@ -247,7 +247,7 @@ var a=document.createElement("div");a.className="fit fadd";a.innerHTML='<div cla
 <div id="sugg" class="sugg"></div>
 <div id="seg"></div>
 <script>(function(){try{var h=localStorage.getItem("hs_seghtml");if(!h)return;var s=document.getElementById("seg");s.innerHTML=h;s.classList.add("pre");var st="参考書";try{st=JSON.parse(localStorage.getItem("hs_tabs")||"{}").start||st}catch(e){}var bs=s.querySelectorAll("button[data-v]");for(var i=0;i<bs.length;i++){bs[i].classList.remove("on","drag");bs[i].style.transform="";if(bs[i].dataset.v===st)bs[i].classList.add("on")}}catch(e){}})();</script>
-<div id="fbar"><button class="sub" id="ftoggle">絞り込み ▾</button><button id="mbtn" class="sub" type="button" aria-label="検索方式の切り替え"></button></div>
+<div id="fbar"><button class="sub" id="ftoggle">絞り込み ▾</button><button id="mbtn" class="sub" type="button" aria-label="検索方式の切り替え"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>意味検索</button><script>(function(){try{var st="参考書";try{st=JSON.parse(localStorage.getItem("hs_tabs")||"{}").start||st}catch(e){}var m=JSON.parse(localStorage.getItem("hs_mode")||"{}")[st];if(m==="kw"){var b=document.getElementById("mbtn");b.classList.add("kw");b.textContent="キーワード"}}catch(e){}})();</script></div>
 <div class="row filters" id="filters">
  <select id="src"><option value="">すべて</option><option value="院内資料">院内資料</option><option value="雑誌">雑誌</option><option value="参考書">参考書</option></select>
  <select id="t1"><option value="">すべての分類</option></select>

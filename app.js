@@ -637,8 +637,13 @@ function openFav(x) {
   const f = favFile(x); if (!f) { setStat("この資料は、いまの索引にありません"); return; } openFile(f, 1, { overlay: true });
 }
 const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12", xls: "application/vnd.ms-excel", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ppt: "application/vnd.ms-powerpoint", rtf: "application/rtf", txt: "text/plain", md: "text/plain" };
-function openDoc(id, f) {   /* Excel・Word・PowerPointは「ダウンロード」の形で開く。iPhoneが標準のプレビュー（拡大縮小できる）を出す */
-  window.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
+async function openDoc(id, f) {   /* Excel・Word・PowerPointは、端末に取り込んでダウンロードの形で渡す（iPhone標準のプレビューが開く）。2回目からは端末から即 */
+  try {
+    let b = await idbGet("kv", "favd:" + f.rel).catch(() => null);
+    if (!b) { b = await downloadBlob(id); if (b.size < 60e6) idbPut("kv", "favd:" + f.rel, b).catch(() => {}); }
+    const u = URL.createObjectURL(new Blob([b], { type: MIME[f.ext] || "application/octet-stream" })), an = document.createElement("a");
+    an.href = u; an.download = f.name; an.style.display = "none"; document.body.appendChild(an); an.click(); an.remove(); setTimeout(() => URL.revokeObjectURL(u), 120000);
+  } catch (e) { window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); }
 }
 const FTH = new Map();   /* 先頭ページの小さな画像（Driveが作るサムネイル）。表紙のない資料のアイコンにする */
 async function favThumb(x, f) {
@@ -686,7 +691,7 @@ async function favUpload(files) {
 }
 function favVis() {   /* キーボード・本・ノート・メニュー・設定が出ているあいだは隠す */
   const bar = $("favbar"); if (!bar) return; const vv = window.visualViewport, kb = vv && (innerHeight - vv.height > 120);
-  const busy = kb || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || document.activeElement === $("vq");
+  const busy = kb || $("shelf").style.display === "flex" || $("shelf").style.display === "block" || $("res").children.length > 0 || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || document.activeElement === $("vq");
   bar.style.display = busy ? "none" : ""; document.body.classList.toggle("hasfav", !busy);
 }
 function initFav() {
