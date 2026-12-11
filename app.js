@@ -640,13 +640,58 @@ function curMode() { return modeMap()[$("src").value] || "sem"; }
 function markMode() { const m = curMode(); document.querySelectorAll("#mmode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); }
 function initMode() { document.querySelectorAll("#mmode button").forEach(b => b.onclick = () => { const M = modeMap(); M[$("src").value] = b.dataset.m; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }); markMode(); }
 function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); }
+/* ---------- 区分タブ: 並べ替え・表示/非表示・長押しメニュー・起動時のタブ ---------- */
+const TABK = "hs_tabs";
+const tabPrefs = () => { try { return Object.assign({ order: [], hidden: [], start: SRC_BOOK }, JSON.parse(localStorage.getItem(TABK) || "{}")); } catch (e) { return { order: [], hidden: [], start: SRC_BOOK }; } };
+const saveTabPrefs = p => { try { localStorage.setItem(TABK, JSON.stringify(p)); } catch (e) {} };
+function tabList() {   /* いまある全部のタブ（値と名前）を、保存した順に並べて返す */
+  const all = [...$("src").options].map(o => ({ v: o.value, name: o.value ? o.textContent : "すべて" })), p = tabPrefs();
+  const idx = v => { const i = p.order.indexOf(v); return i < 0 ? 1e6 + all.findIndex(x => x.v === v) : i; };
+  return all.sort((x, y) => idx(x.v) - idx(y.v));
+}
 function renderSeg() {
   const sel = $("src"), seg = $("seg"); seg.innerHTML = "";
   [...sel.options].filter(o => o.value.startsWith("f:")).forEach(o => o.remove());
   FOLDERS.forEach(f => { const o = document.createElement("option"); o.value = "f:" + f.id; o.textContent = "📁 " + f.name; sel.appendChild(o); });
   if (![...sel.options].some(o => o.value === sel.value)) sel.value = "";
-  [...sel.options].forEach(o => { const b = document.createElement("button"); b.textContent = o.value ? o.textContent : "すべて"; b.dataset.v = o.value; b.onclick = () => { sel.value = o.value; markSeg(); sel.onchange(); }; seg.appendChild(b); });
+  const p = tabPrefs(); let vis = tabList().filter(x => !p.hidden.includes(x.v)); if (!vis.length) vis = tabList().slice(0, 1);
+  if (!vis.some(x => x.v === sel.value)) { sel.value = vis[0].v; }
+  vis.forEach(t => {
+    const b = document.createElement("button"); b.textContent = t.name; b.dataset.v = t.v; let tm = 0, lp = false;
+    b.onclick = () => { if (lp) { lp = false; return; } sel.value = t.v; markSeg(); sel.onchange(); };
+    const st = () => { lp = false; tm = setTimeout(() => { lp = true; tabMenu(t); }, 550); }, cl = () => clearTimeout(tm);
+    b.addEventListener("touchstart", st, { passive: true }); b.addEventListener("touchend", cl); b.addEventListener("touchmove", cl, { passive: true }); b.addEventListener("touchcancel", cl);
+    b.addEventListener("mousedown", st); b.addEventListener("mouseup", cl); b.addEventListener("mouseleave", cl); b.addEventListener("contextmenu", e => { e.preventDefault(); });
+    seg.appendChild(b);
+  });
+  const eb = document.createElement("button"); eb.className = "tabedit"; eb.setAttribute("aria-label", "タブの編集"); eb.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'; eb.onclick = openTabEdit; seg.appendChild(eb);
   markSeg();
+}
+function tabMenu(t) {
+  const isF = t.v.startsWith("f:"), m = $("tabmenu"); $("tmtitle").textContent = t.name; $("tmdel").style.display = isF ? "block" : "none"; m.style.display = "flex";
+  $("tmcancel").onclick = () => { m.style.display = "none"; }; m.onclick = e => { if (e.target === m) m.style.display = "none"; };
+  $("tmhide").onclick = () => { const p = tabPrefs(); if (!p.hidden.includes(t.v)) p.hidden.push(t.v); saveTabPrefs(p); m.style.display = "none"; renderSeg(); $("src").onchange(); };
+  $("tmdel").onclick = () => { m.style.display = "none"; const id = t.v.slice(2), f = FOLDERS.find(x => x.id === id); if (!f || !confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== id); saveFolders(); renderSeg(); renderDrawer(); $("src").onchange(); };
+}
+function openTabEdit() {
+  const ed = $("tabedit"), box = $("telist"); ed.style.display = "flex";
+  const draw = () => {
+    const p = tabPrefs(), L = tabList(); box.innerHTML = "";
+    L.forEach((t, i) => {
+      const r = document.createElement("div"); r.className = "terow";
+      const up = document.createElement("button"); up.className = "mv"; up.textContent = "▲"; up.disabled = i === 0; up.onclick = () => mv(i, -1);
+      const dn = document.createElement("button"); dn.className = "mv"; dn.textContent = "▼"; dn.disabled = i === L.length - 1; dn.onclick = () => mv(i, 1);
+      const nm = document.createElement("span"); nm.style.flex = "1"; nm.textContent = t.name;
+      const tg = document.createElement("button"); tg.className = "tgl" + (p.hidden.includes(t.v) ? "" : " on"); tg.onclick = () => { const q = tabPrefs(); q.hidden = q.hidden.includes(t.v) ? q.hidden.filter(x => x !== t.v) : [...q.hidden, t.v]; saveTabPrefs(q); draw(); renderSeg(); };
+      r.append(up, dn, nm, tg); box.appendChild(r);
+    });
+    const ss = $("testart"); ss.innerHTML = ""; L.forEach(t => { const o = document.createElement("option"); o.value = t.v; o.textContent = t.name; ss.appendChild(o); }); ss.value = L.some(t => t.v === p.start) ? p.start : SRC_BOOK;
+  };
+  const mv = (i, d) => { const L = tabList().map(x => x.v), j = i + d; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; const p = tabPrefs(); p.order = L; saveTabPrefs(p); draw(); renderSeg(); };
+  $("testart").onchange = () => { const p = tabPrefs(); p.start = $("testart").value; saveTabPrefs(p); };
+  $("tedone").onclick = () => { ed.style.display = "none"; }; ed.onclick = e => { if (e.target === ed) ed.style.display = "none"; };
+  $("terst").onclick = () => { saveTabPrefs({ order: [], hidden: [], start: SRC_BOOK }); draw(); renderSeg(); };
+  draw();
 }
 function refreshBar() {   // 状態バーの色を、背景色に改めて決め直させる（メニューの幕で灰色になったまま残るのを防ぐ）
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => { const c = m.content, n = m.cloneNode(); n.content = c; m.replaceWith(n); });
@@ -1097,7 +1142,7 @@ function bind() {
   $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
   document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
-  loadFolders(); renderSeg(); $("src").value = "参考書"; markSeg(); /* 起動時は「参考書」を選んでおく */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
+  loadFolders(); renderSeg(); { const p0 = tabPrefs(); $("src").value = [...$("src").options].some(o => o.value === p0.start) ? p0.start : "参考書"; } renderSeg(); /* 起動時のタブ（既定は参考書） */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
   initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
   $("t1").onchange = () => { const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
   ["t1", "t2", "ext", "yf", "pn"].forEach(i => $(i).addEventListener("change", updFBadge));
