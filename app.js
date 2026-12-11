@@ -24,6 +24,7 @@ async function uploadFile(parent, file) {
   if (!s.ok) throw new Error("送信を始められません " + s.status);
   const r = await fetch(s.headers.get("Location"), { method: "PUT", body: file });
   if (!r.ok) throw new Error("送信に失敗 " + r.status);
+  try { return (await r.json()).id; } catch (e) { return ""; }
 }
 function renderAddSel() {
   const tot = ADD_FILES.reduce((a, f) => a + f.size, 0);
@@ -32,6 +33,7 @@ function renderAddSel() {
 }
 async function addSend() {
   if (ADD_BUSY || !ADD_FILES.length) return;
+  if (ADD_CAT !== "院内資料" && ADD_FILES.some(f => !/\.pdf$/i.test(f.name))) { $("addmsg").textContent = "参考書と雑誌にはPDFだけ送れます。PDF以外は「院内資料」を選んでください（または、よく使う欄に直接入れられます）"; return; }
   if (!getToken() || !tokHasWrite()) { login({}); return; }
   const tot = ADD_FILES.reduce((a, f) => a + f.size, 0);
   if (tot > 100 * 1048576 && !confirm("合計 " + fmtSz(tot) + " を送ります。モバイル回線だと通信量がかかります。送りますか？")) return;
@@ -609,10 +611,58 @@ async function run(o) {
     ac.append(o1);
     if (gnLink(x.file)) { const o2 = document.createElement("button"); o2.className = "sub"; o2.textContent = "GoodNotes（p." + (x.page || "-") + "をコピー）"; o2.onclick = e => { e.stopPropagation(); openGN(x.file, x.page); }; ac.append(o2); }
     if (x.file.src === SRC_NOTE && x.file.nid) { const o4 = document.createElement("button"); o4.className = "sub"; o4.textContent = "UpNoteで開く"; o4.onclick = e => { e.stopPropagation(); openUpNote(x.file); }; ac.append(o4); }
+    { const os = document.createElement("button"); os.className = "sub"; const upd = () => { os.textContent = isFav(x.file.rel) ? "★ よく使う" : "☆ よく使う"; }; upd(); os.onclick = e => { e.stopPropagation(); toggleFav(x.file); upd(); }; ac.append(os); }
     if (x.file.ext === "pdf") { const o3 = document.createElement("button"); o3.className = "sub"; o3.textContent = saveLabel(x.file); o3.onclick = e => { e.stopPropagation(); toggleSave(x.file, o3); }; ac.append(o3); }
     c.onclick = () => open(x.page);   // カード全体をタップで最有力ページを開く（ページの札・ボタンは、それぞれの動作）
     c.append(rk, coverEl(x.file, e => { if (e) e.stopPropagation(); open(x.page); }), m, ac); box.appendChild(c);
   });
+}
+
+
+/* ---------- よく使う（画面の下の棚）: 検索結果・本棚の☆で追加 / ＋から直接アップロード（検索には入れない） ---------- */
+let FAV = []; try { FAV = JSON.parse(localStorage.getItem("hs_fav") || "[]"); } catch (e) {}
+const saveFav = () => { try { localStorage.setItem("hs_fav", JSON.stringify(FAV)); } catch (e) {} drawFav(); };
+const isFav = rel => FAV.some(x => x.rel === rel);
+function toggleFav(f) { const i = FAV.findIndex(x => x.rel === f.rel); if (i >= 0) FAV.splice(i, 1); else FAV.unshift({ k: "i", rel: f.rel, name: f.name, ext: f.ext }); saveFav(); }
+function favFile(x) { if (x.k === "i") return IX && IX.files.find(f => f.rel === x.rel && !f.dead); return { rel: x.rel, name: x.name, ext: x.ext, path: x.name, src: "fav", size: x.size }; }
+function openFav(x) {
+  if (x.k === "u") { pathCache.set(x.rel, x.id); if (x.ext === "pdf") openFile(favFile(x), 1, { overlay: true }); else window.open("https://drive.google.com/file/d/" + x.id + "/view", "_blank"); return; }
+  const f = favFile(x); if (!f) { setStat("この資料は、いまの索引にありません"); return; } openFile(f, 1, { overlay: true });
+}
+function drawFav() {
+  const bar = $("favbar"); if (!bar) return; const row = $("favrow"); row.innerHTML = "";
+  FAV.forEach(x => {
+    const it = document.createElement("div"); it.className = "fit"; const f = favFile(x);
+    let cv; if (f && x.k === "i") cv = coverEl(f, null); else { cv = document.createElement("div"); cv.className = "cv0"; cv.textContent = (x.ext || "").toUpperCase(); }
+    cv.className = cv.tagName === "IMG" ? "fcvi" : "fcv0i"; cv.onclick = null;
+    const nm = document.createElement("div"); nm.className = "fnm"; nm.textContent = x.name.replace(/\.[^.]+$/, "");
+    it.append(cv, nm); let tm = 0, lp = false;
+    it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(ev => it.addEventListener(ev, () => clearTimeout(tm), { passive: true }));
+    it.onclick = () => { if (lp) { lp = false; return; } openFav(x); };
+    it.oncontextmenu = e => { e.preventDefault(); if (confirm("「" + x.name + "」を、よく使うから外しますか？")) { FAV = FAV.filter(y => y !== x); saveFav(); } };
+    row.appendChild(it);
+  });
+  const ad = document.createElement("div"); ad.className = "fit fadd"; ad.innerHTML = '<div class="fcv0i">＋</div><div class="fnm">ファイルを入れる</div>'; ad.onclick = () => $("favfile").click(); row.appendChild(ad);
+  $("favhint").style.display = FAV.length ? "none" : "";
+}
+async function favUpload(files) {
+  if (!files.length) return; if (!getToken() || !tokHasWrite()) { login({}); return; }
+  const tot = files.reduce((s, f) => s + f.size, 0); if (tot > 100 * 1048576 && !confirm("合計 " + fmtSz(tot) + " を送ります。モバイル回線だと通信量がかかります。送りますか？")) return;
+  const hint = $("favhint"); hint.style.display = ""; try {
+    const dir = await ensureFolder("root", "院内検索_よく使う"); let n = 0;
+    for (const f of files) { hint.textContent = "送信中 " + (n + 1) + "/" + files.length + "：" + f.name; const id = await uploadFile(dir, f); if (id) FAV.unshift({ k: "u", rel: "fav:" + id, id, name: f.name, ext: (f.name.split(".").pop() || "").toLowerCase(), size: f.size }); n++; }
+    hint.textContent = ""; saveFav();
+  } catch (e) { hint.textContent = "送れませんでした: " + e.message; }
+}
+function favVis() {   /* キーボード・本・ノート・メニュー・設定が出ているあいだは隠す */
+  const bar = $("favbar"); if (!bar) return; const vv = window.visualViewport, kb = vv && (innerHeight - vv.height > 120);
+  const busy = kb || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || document.activeElement === $("vq");
+  bar.style.display = busy ? "none" : ""; document.body.classList.toggle("hasfav", !busy);
+}
+function initFav() {
+  $("favfile").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; favUpload(fs); };
+  drawFav(); setInterval(favVis, 400); favVis();
 }
 
 /* ---------- 表紙 ---------- */
@@ -863,6 +913,7 @@ function buildShelf() {
     const btns = document.createElement("div"); btns.className = "sbtns"; const right = document.createElement("div"); right.className = "sright";
     const b1 = document.createElement("button"); b1.className = "openbtn"; b1.textContent = "開く"; b1.onclick = () => askOpen(f);
     btns.append(b1);
+    { const bs = document.createElement("button"); bs.className = "sub"; const upd = () => { bs.textContent = isFav(f.rel) ? "★" : "☆"; }; upd(); bs.onclick = () => { toggleFav(f); upd(); }; btns.append(bs); }
     if (f.ext === "pdf") { const b2 = document.createElement("button"); b2.className = "sub"; b2.textContent = saveLabel(f); b2.onclick = () => toggleSave(f, b2); btns.append(b2); }
     const draw = () => {
       gl.innerHTML = ""; ed.innerHTML = ""; right.style.display = ""; const u = gnLink(f);
@@ -1209,6 +1260,7 @@ function bind() {
   document.querySelectorAll(".dsync").forEach(s => { const hd = s.querySelector(".dsec"), b = document.createElement("div"); b.className = "dbody"; while (hd.nextSibling) b.appendChild(hd.nextSibling); s.appendChild(b); hd.onclick = () => s.classList.toggle("open"); });
   $("dadd").onclick = () => openAdd(true); $("addclose").onclick = () => openAdd(false); $("addpick").onclick = () => $("addfile").click(); $("addgo").onclick = addSend;
   $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
+  initFav();
   document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
   try { if (localStorage.getItem("hs_hasnote") === "1" && ![...$("src").options].some(o => o.value === SRC_NOTE)) { const o = document.createElement("option"); o.value = SRC_NOTE; o.textContent = "UpNote"; $("src").appendChild(o); } } catch (e) {}   /* 前回ノートがあったなら、最初からUpNoteのタブを出しておく（あとから現れて組み変わるのを防ぐ） */

@@ -183,6 +183,16 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;overflow:hi
 #drawer:not(.open):not(.anim){display:none!important}#drawer:not(.open){box-shadow:none !important;visibility:hidden;transition:transform .22s ease,visibility 0s .22s}#drawer.open{visibility:visible;transition:transform .22s ease}
 .hlayer{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;mix-blend-mode:multiply}.hlayer div{background:rgba(163,230,53,.55);border-radius:2px}.tlayer span{position:absolute;white-space:pre;transform-origin:0 0;color:transparent}#vhl.on{background:rgba(163,230,53,.35);border-color:#84cc16}
 #dsetbtn{display:flex;align-items:center;width:100%;background:transparent;border:0;border-top:1px solid var(--bd);border-radius:0;box-shadow:none;padding:11px 2px;font-size:13px;font-weight:400;color:var(--mu);text-align:left}#dsetbtn span{margin-left:auto;font-size:18px}#dsetbtn:active{opacity:.6}
+#favbar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--bg);border-top:1px solid var(--bd);padding:6px 0 calc(8px + env(safe-area-inset-bottom))}
+.favhd{font-size:11px;color:var(--mu);padding:0 14px 4px}
+#favrow{display:flex;gap:10px;overflow-x:auto;padding:0 14px;-webkit-overflow-scrolling:touch;scrollbar-width:none}#favrow::-webkit-scrollbar{display:none}
+.fit{flex:none;width:58px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;cursor:pointer}
+.fcvi{width:58px;height:78px;object-fit:cover;border-radius:5px;display:block;background:#eee;box-shadow:0 1px 3px rgba(15,18,34,.25)}
+.fcv0i{width:58px;height:78px;border-radius:5px;display:flex;align-items:center;justify-content:center;background:#ebe9fd;color:#6a5fe0;font-size:13px;font-weight:600}
+.fadd .fcv0i{background:transparent;border:1.5px dashed var(--bd);color:var(--mu);font-size:22px;font-weight:400}
+.fnm{font-size:10px;line-height:1.25;color:var(--mu);margin-top:3px;height:25px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+body.hasfav .wrap{padding-bottom:150px}
+@media (min-width:900px){#favbar{right:auto;width:400px}}
 </style></head><body>
 <div id="dscrim"></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="ico-folder-c" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15a3 3 0 0 1 3-3h9l3.5 4H39a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z"/><path d="M28 12v10l3.5-2.5L35 22V12" stroke-width="1.8" style="stroke:var(--ac);fill:var(--tile)"/></symbol>
@@ -200,6 +210,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;overflow:hi
  <div style="margin-top:10px;font-size:12px;color:var(--mu)">ノートの変化を見張る間隔</div><select id="dnoteint" style="width:100%"><option value="120">2分ごと</option><option value="300">5分ごと</option><option value="600">10分ごと</option><option value="1800">30分ごと</option><option value="0">変化の自動同期を止める（毎朝・起動時・今すぐ同期は残る）</option></select><div id="dnoteintmsg" style="font-size:12px;color:var(--mu);margin-top:4px"></div></div>
  <button id="dsetbtn" type="button">設定<span>›</span></button>
 </div>
+<div id="favbar"><div class="favhd">よく使う<span id="favhint" style="margin-left:8px;color:var(--mu)">検索結果や本棚の ☆ か、「＋」から入れられます</span></div><div id="favrow"></div><input id="favfile" type="file" multiple style="display:none"></div>
 <div id="nview"><div id="nbar"><button class="sub" id="nclose">‹ 閉じる</button><div id="nti"><div id="ntitle"></div><div id="npath"></div></div><button id="nup">UpNoteで開く</button></div><div id="nbody"></div></div>
 <div id="shelf"><div id="shead"><button class="sub" id="sclose">閉じる</button><div style="flex:1;text-align:center;font-weight:600;display:flex;gap:6px;align-items:center;justify-content:center"><svg width="24" height="24" style="color:var(--tx)"><use href="#ico-shelf"/></svg>本棚</div><span id="scount" style="font-size:12px;color:var(--mu)"></span></div>
 <div id="stools"><input id="sq" type="text" placeholder="本を検索（書名・フォルダ名）"><div class="row" style="font-size:13px"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="snl">リンク未登録だけ</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="srn">雑誌も表示</label></div></div>
@@ -209,7 +220,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;overflow:hi
 <div style="padding:14px;max-width:640px;width:100%;margin:0 auto;box-sizing:border-box">
 <div style="font-size:12px;color:var(--mu);margin:0 0 6px">送る先の区分</div>
 <div id="addseg"><button class="sub on" data-c="参考書">参考書</button><button class="sub" data-c="院内資料">院内資料</button><button class="sub" data-c="雑誌">雑誌</button></div>
-<input id="addfile" type="file" multiple accept=".pdf,application/pdf,.pptx,.docx" style="display:none">
+<input id="addfile" type="file" multiple accept=".pdf,application/pdf,.pptx,.docx,.xlsx,.xlsm,.doc,.rtf,.txt,.md" style="display:none">
 <button id="addpick" class="sub" style="width:100%;margin-top:12px;padding:16px 0;font-size:15px">ファイルを選ぶ</button>
 <div id="addsel" style="margin:12px 0;font-size:13px"></div>
 <button id="addgo" style="width:100%;display:none">送る</button>
