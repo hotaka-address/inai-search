@@ -793,6 +793,7 @@ async function favUpload(files) {
 function favVis() {   /* キーボード・本・ノート・メニュー・設定が出ているあいだは隠す */
   const bar = $("favbar"); if (!bar) return; const vv = window.visualViewport, kb = vv && (innerHeight - vv.height > 120);
   const busy = kb || $("shelf").style.display === "flex" || $("shelf").style.display === "block" || $("res").children.length > 0 || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || !!document.getElementById("xv") || document.activeElement === $("vq");
+  { const ov = $("shelf").style.display === "flex" || $("viewer").style.display === "flex" && !matchMedia("(min-width:900px)").matches || $("settings").style.display === "block" || $("addp").style.display === "flex" || !!document.getElementById("xv"); document.body.classList.toggle("lock", ov); }   /* 全画面の表示中は、後ろの画面がスクロールの指を奪わないようにする */
   bar.style.display = busy ? "none" : ""; document.body.classList.toggle("hasfav", !busy);
 }
 function initFav() {
@@ -1019,7 +1020,7 @@ function mergeGn(list) {
   list.forEach(r => { const k = gnNm(r.k || ""); if (!k || !(r.t > (T[k] || 0))) return; E = E.filter(e => gnNm(e.k) !== k); if (r.u) E.push({ k: r.k, u: r.u }); T[k] = r.t; ch = true; });
   if (ch) { gnWrite(E); try { localStorage.setItem("hs_gnt", JSON.stringify(T)); } catch (e) {} if ($("shelf") && $("shelf").style.display === "flex") buildShelf(); }
 }
-function openShelf(on) { $("shelf").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); buildShelf(); } }
+function openShelf(on) { document.body.classList.toggle("lock", !!on); $("shelf").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); buildShelf(); } }
 const natCmp = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
 const SHELF_OPEN = new Set();
 async function askOpen(f) {   // 保存されていない本は、容量を見せて確認してから開く（読み込みに時間がかかるため）
