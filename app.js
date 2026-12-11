@@ -650,12 +650,13 @@ async function xlsxParse(buf) {
   const col = e => { if (!e) return ""; const r = A(e, "rgb"), t = A(e, "theme"), i = A(e, "indexed"), tn = parseFloat(A(e, "tint") || 0); if (r) return "#" + r.slice(-6); if (t != null && theme[+t]) return "#" + xTint(theme[+t], tn); if (i != null && XIDX[+i]) return "#" + XIDX[+i]; return ""; };
   const txtOf = si => [...si.children].filter(k => k.tagName === "t" || k.tagName === "r").map(k => k.tagName === "t" ? k.textContent : [...k.children].filter(x => x.tagName === "t").map(x => x.textContent).join("")).join("");   /* ふりがな(rPh)は除く */
   const sst = []; { const s = P("xl/sharedStrings.xml"); if (s) q(s, "si").forEach(si => sst.push(txtOf(si))); }
-  const st = P("xl/styles.xml"), fills = [], fonts = [], nf = {}, xfs = [];
+  const st = P("xl/styles.xml"), fills = [], borders = [], fonts = [], nf = {}, xfs = [];
   if (st) {
     q(st, "fill").forEach(f => { const pf = f.getElementsByTagName("patternFill")[0]; fills.push(pf && A(pf, "patternType") === "solid" ? col(pf.getElementsByTagName("fgColor")[0]) : ""); });
-    const fo = st.getElementsByTagName("fonts")[0]; if (fo) [...fo.children].forEach(f => { const c = f.getElementsByTagName("color")[0], sz = f.getElementsByTagName("sz")[0]; fonts.push({ b: !!f.getElementsByTagName("b")[0], c: col(c), sz: sz ? +A(sz, "val") : 0 }); });
+    const fo = st.getElementsByTagName("fonts")[0]; if (fo) [...fo.children].forEach(f => { const c = f.getElementsByTagName("color")[0], sz = f.getElementsByTagName("sz")[0]; { const nm = f.getElementsByTagName("name")[0]; fonts.push({ b: !!f.getElementsByTagName("b")[0], c: col(c), sz: sz ? +A(sz, "val") : 0, n: nm ? A(nm, "val") : "" }); } });
+    const bo = st.getElementsByTagName("borders")[0]; if (bo) [...bo.children].forEach(b => { const o = {}; ["left", "right", "top", "bottom"].forEach(sd => { const e = b.getElementsByTagName(sd)[0]; const sy = e && A(e, "style"); if (sy) { const c = col(e.getElementsByTagName("color")[0]) || "#000"; o[sd] = (/medium|double/.test(sy) ? "2px" : /thick/.test(sy) ? "3px" : "1px") + " " + (/dash|dot|hair/.test(sy) ? "dotted " : "solid ") + c; } }); borders.push(o); });
     q(st, "numFmt").forEach(n => nf[A(n, "numFmtId")] = A(n, "formatCode"));
-    const cx = st.getElementsByTagName("cellXfs")[0]; if (cx) [...cx.children].forEach(x => { const al = x.getElementsByTagName("alignment")[0]; xfs.push({ fill: fills[+A(x, "fillId")] || "", font: fonts[+A(x, "fontId")] || {}, nf: A(x, "numFmtId"), h: al ? A(al, "horizontal") : "", v: al ? A(al, "vertical") : "", wrap: al ? A(al, "wrapText") === "1" : false }); });
+    const cx = st.getElementsByTagName("cellXfs")[0]; if (cx) [...cx.children].forEach(x => { const al = x.getElementsByTagName("alignment")[0]; xfs.push({ bd: borders[+A(x, "borderId")] || null, fill: fills[+A(x, "fillId")] || "", font: fonts[+A(x, "fontId")] || {}, nf: A(x, "numFmtId"), h: al ? A(al, "horizontal") : "", v: al ? A(al, "vertical") : "", wrap: al ? A(al, "wrapText") === "1" : false }); });
   }
   const isDate = id => { const c = nf[id]; if (c) return /[ymd]/i.test(c.replace(/"[^"]*"/g, "")) && !/\[h\]/.test(c); return (+id >= 14 && +id <= 22) || (+id >= 45 && +id <= 47); };
   const fmtDate = (v, id) => { const d = new Date(Math.round((v - 25569) * 864e5)); const code = (nf[id] || "").replace(/"[^"]*"/g, "").toLowerCase(); const Y = d.getUTCFullYear(), M = d.getUTCMonth() + 1, D = d.getUTCDate(); const hh = d.getUTCHours(), mm = String(d.getUTCMinutes()).padStart(2, "0"); if (/h/.test(code) && !/[yd]/.test(code)) return hh + ":" + mm; if (/yy/.test(code)) return Y + "/" + M + "/" + D; return M + "/" + D; };
@@ -667,9 +668,9 @@ async function xlsxParse(buf) {
     const merges = {}, skip = new Set(); q(d, "mergeCell").forEach(m => { const [a1, b1] = A(m, "ref").split(":"); const p = r => { const m2 = /([A-Z]+)(\d+)/.exec(r); let c = 0; for (const ch of m2[1]) c = c * 26 + ch.charCodeAt(0) - 64; return [c, +m2[2]]; }; const [c1, r1] = p(a1), [c2, r2] = p(b1 || a1); merges[c1 + "," + r1] = [c2 - c1 + 1, r2 - r1 + 1]; for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (c !== c1 || r !== r1) skip.add(c + "," + r); });
     const rows = {}; let maxC = 0, maxR = 0; q(d, "row").forEach(r => { const rn = +A(r, "r"); rows[rn] = { ht: A(r, "ht"), cells: {} }; [...r.children].forEach(c => { const m = /([A-Z]+)(\d+)/.exec(A(c, "r")); let cn = 0; for (const ch of m[1]) cn = cn * 26 + ch.charCodeAt(0) - 64; const t = A(c, "t"), v = c.getElementsByTagName("v")[0], xf = xfs[+(A(c, "s") || 0)] || {}; let txt = ""; if (t === "s" && v) txt = sst[+v.textContent] || ""; else if (t === "inlineStr") txt = txtOf(c); else if (v) { txt = v.textContent; if (t !== "str" && t !== "b" && t !== "e" && txt !== "" && !isNaN(+txt)) txt = isDate(xf.nf) ? fmtDate(+txt, xf.nf) : String(+(+txt).toFixed(6)); } rows[rn].cells[cn] = { txt, xf }; maxC = Math.max(maxC, cn); maxR = Math.max(maxR, rn); }); });
     const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-    const dcw = +(A(d.getElementsByTagName("sheetFormatPr")[0], "defaultColWidth") || 8.43); let tw = 0; for (let c = 1; c <= maxC; c++) tw += Math.round((cols[c] || dcw) * 7 + 5);
+    const sv = d.getElementsByTagName("sheetView")[0], grid = !(sv && A(sv, "showGridLines") === "0"); const dcw = +(A(d.getElementsByTagName("sheetFormatPr")[0], "defaultColWidth") || 8.43); let tw = 0; for (let c = 1; c <= maxC; c++) tw += Math.round((cols[c] || dcw) * 7 + 5);
     let h = "<table style='border-collapse:collapse;table-layout:fixed;width:" + tw + "px;font-family:-apple-system,sans-serif;background:#fff'><colgroup>"; for (let c = 1; c <= maxC; c++) h += "<col style='width:" + Math.round((cols[c] || dcw) * 7 + 5) + "px'>"; h += "</colgroup>";
-    for (let r = 1; r <= maxR; r++) { const row = rows[r]; h += "<tr style='height:" + (row && row.ht ? Math.round(row.ht * 1.33) : 20) + "px'>"; for (let c = 1; c <= maxC; c++) { if (skip.has(c + "," + r)) continue; const cell = row && row.cells[c], xf = cell ? cell.xf : {}, mg = merges[c + "," + r]; let sty = "border:1px solid #d8d8dc;padding:1px 3px;overflow:hidden;"; if (xf.fill) sty += "background:" + xf.fill + ";"; if (xf.font && xf.font.c) sty += "color:" + xf.font.c + ";"; if (xf.font && xf.font.b) sty += "font-weight:600;"; if (xf.font && xf.font.sz) sty += "font-size:" + Math.round(xf.font.sz * 1.2) + "px;"; sty += "text-align:" + (xf.h === "center" || xf.h === "centerContinuous" ? "center" : xf.h === "right" ? "right" : "left") + ";vertical-align:" + (xf.v === "top" ? "top" : xf.v === "bottom" ? "bottom" : "middle") + ";" + (xf.wrap ? "white-space:pre-wrap;" : "white-space:nowrap;"); h += "<td" + (mg ? " colspan=" + mg[0] + " rowspan=" + mg[1] : "") + " style='" + sty + "'>" + esc(cell ? cell.txt : "") + "</td>"; } h += "</tr>"; }
+    for (let r = 1; r <= maxR; r++) { const row = rows[r]; h += "<tr style='height:" + (row && row.ht ? Math.round(row.ht * 1.333) : 20) + "px'>"; for (let c = 1; c <= maxC; c++) { if (skip.has(c + "," + r)) continue; const cell = row && row.cells[c], xf = cell ? cell.xf : {}, mg = merges[c + "," + r]; const bd = xf.bd || {}; let sty = "padding:1px 3px;overflow:" + (!xf.wrap && cell && cell.txt && (!xf.h || xf.h === "left" || xf.h === "general") && !mg ? "visible" : "hidden") + ";"; ["left", "right", "top", "bottom"].forEach(sd => { sty += "border-" + sd + ":" + (bd[sd] || (grid ? "1px solid #e4e4e8" : "0 none")) + ";"; }); if (xf.fill) sty += "background:" + xf.fill + ";"; if (xf.font && xf.font.c) sty += "color:" + xf.font.c + ";"; if (xf.font && xf.font.b) sty += "font-weight:600;"; if (xf.font && xf.font.sz) sty += "font-size:" + (xf.font.sz * 1.333).toFixed(1) + "px;"; if (xf.font && xf.font.n) sty += "font-family:" + (/明朝|mincho|serif/i.test(xf.font.n) ? "Hiragino Mincho ProN,serif" : "Hiragino Sans,Hiragino Kaku Gothic ProN,sans-serif") + ";"; sty += "text-align:" + (xf.h === "center" || xf.h === "centerContinuous" ? "center" : xf.h === "right" ? "right" : "left") + ";vertical-align:" + (xf.v === "top" ? "top" : xf.v === "center" ? "middle" : "bottom") + ";" + (xf.wrap ? "white-space:pre-wrap;" : "white-space:nowrap;"); h += "<td" + (mg ? " colspan=" + mg[0] + " rowspan=" + mg[1] : "") + " style='" + sty + "'>" + esc(cell ? cell.txt : "") + "</td>"; } h += "</tr>"; }
     return { name: sh.name, html: h + "</table>" };
   });
   return out;
@@ -714,12 +715,44 @@ async function favThumb(x, f) {
   try { const r = await fetch(url); if (r.ok) { const b = await r.blob(); idbPut("kv", "favth:" + x.rel, b).catch(() => {}); const u = URL.createObjectURL(b); FTH.set(x.rel, u); return u; } } catch (e) {}
   return url;
 }
+let FLIFT = null;
+document.addEventListener("touchmove", e => { if (FLIFT && e.cancelable) e.preventDefault(); }, { passive: false });
 function bindFavItem(it, x) {
-  let tm = 0, lp = false;
-    it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
-    ["touchend", "touchmove", "touchcancel"].forEach(ev => it.addEventListener(ev, () => clearTimeout(tm), { passive: true }));
-    it.onclick = () => { if (lp) { lp = false; return; } openFav(x); };
-    it.oncontextmenu = e => { e.preventDefault(); if (confirm("「" + x.name + "」を、よく使うから外しますか？")) { FAV = FAV.filter(y => y !== x); saveFav(); } };
+  it._x = x; it.onclick = () => { if (it._lp) { it._lp = false; return; } openFav(it._x); };
+  it.oncontextmenu = e => e.preventDefault();
+  if (!it._pd) { it._pd = true; it.addEventListener("pointerdown", e => favPress(e, it)); }
+}
+function favMenu(x, anchor) {
+  closePop(); const o = document.createElement("div"); o.id = "tabpop"; const bg = document.createElement("div"); bg.className = "tpbg"; bg.onclick = closePop; o.appendChild(bg);
+  const card = document.createElement("div"); card.className = "tpcard"; const r = document.createElement("button"); r.className = "tprow red"; r.innerHTML = "<span>よく使うから外す</span>";
+  r.onclick = () => { closePop(); FAV = FAV.filter(y => y !== x); saveFav(); }; card.appendChild(r); o.appendChild(card); document.body.appendChild(o);
+  const b = anchor.getBoundingClientRect(), w = 220; card.style.width = w + "px"; card.style.left = Math.max(10, Math.min(innerWidth - w - 10, b.left)) + "px"; card.style.top = Math.max(10, b.top - 64) + "px";
+}
+function favPress(e, it) {   /* 長押しで持ち上げ → そのまま動かして並べ替え / 動かさず離すと「外す」メニュー */
+  if (e.button > 0) return; const row = $("favrow"), pid = e.pointerId, sx = e.clientX, sy = e.clientY; let lifted = false, moved = false, tm = 0, grab = 0, last = sx;
+  const place = px => { it.style.transform = ""; const cur = it.getBoundingClientRect().left; it.style.transform = "translateX(" + (px - grab - cur) + "px) scale(1.08)"; };
+  const lift = () => { lifted = true; FLIFT = it; it._lp = true; grab = sx - it.getBoundingClientRect().left; it.classList.add("drag"); place(sx); try { it.setPointerCapture(pid); } catch (x) {} if (navigator.vibrate) navigator.vibrate(8); };
+  tm = setTimeout(lift, 450);
+  const mv = ev => {
+    if (!lifted) { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) { clearTimeout(tm); end(true); } return; }
+    if (Math.abs(ev.clientX - sx) > 6) moved = true; last = ev.clientX; place(last);
+    const kids = [...row.children].filter(k => k !== it && !k.classList.contains("fadd")), br = it.getBoundingClientRect(), bc = br.left + br.width / 2;
+    const after = kids.find(k => { const r = k.getBoundingClientRect(); return bc < r.left + r.width / 2; }), nxt = after || row.querySelector(".fadd");
+    if (nxt !== it.nextSibling) {
+      const old = new Map(kids.map(k => [k, k.getBoundingClientRect().left])); row.insertBefore(it, nxt); place(last);
+      kids.forEach(k => { const d = old.get(k) - k.getBoundingClientRect().left; if (d) { k.style.transition = "none"; k.style.transform = "translateX(" + d + "px)"; void k.offsetWidth; k.style.transition = "transform .22s cubic-bezier(.3,.9,.3,1)"; k.style.transform = ""; setTimeout(() => { k.style.transition = ""; }, 260); } });
+    }
+    const rr = row.getBoundingClientRect(); if (ev.clientX > rr.right - 40) row.scrollLeft += 8; else if (ev.clientX < rr.left + 40) row.scrollLeft -= 8;
+  };
+  function end(cancel) {
+    clearTimeout(tm); it.removeEventListener("pointermove", mv); it.removeEventListener("pointerup", up); it.removeEventListener("pointercancel", up); FLIFT = null;
+    if (lifted) { const cur = it.style.transform; it.classList.remove("drag"); it.style.transition = "none"; it.style.transform = cur; void it.offsetWidth; it.style.transition = "transform .22s cubic-bezier(.3,.9,.3,1)"; it.style.transform = ""; setTimeout(() => { it.style.transition = ""; }, 260); }
+    if (lifted && moved) { FAV = [...row.children].filter(k => k._x).map(k => k._x); try { localStorage.setItem("hs_fav", JSON.stringify(FAV)); } catch (x) {} }
+    else if (lifted && !cancel) favMenu(it._x, it);
+    if (!lifted) it._lp = false;
+  }
+  const up = () => end(false);
+  it.addEventListener("pointermove", mv); it.addEventListener("pointerup", up); it.addEventListener("pointercancel", up);
 }
 function drawFav() {
   const bar = $("favbar"); if (!bar) return; bar.style.visibility = "visible"; const row = $("favrow");
