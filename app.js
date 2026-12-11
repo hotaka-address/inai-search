@@ -637,10 +637,69 @@ function openFav(x) {
   const f = favFile(x); if (!f) { setStat("この資料は、いまの索引にありません"); return; } openFile(f, 1, { overlay: true });
 }
 const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12", xls: "application/vnd.ms-excel", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ppt: "application/vnd.ms-powerpoint", rtf: "application/rtf", txt: "text/plain", md: "text/plain" };
+
+/* ---------- Excelをアプリの中で表示（色・結合セルつき。拡大縮小できる） ---------- */
+const JSZIPURL = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+const XIDX = ["000000","FFFFFF","FF0000","00FF00","0000FF","FFFF00","FF00FF","00FFFF","000000","FFFFFF","FF0000","00FF00","0000FF","FFFF00","FF00FF","00FFFF","800000","008000","000080","808000","800080","008080","C0C0C0","808080","9999FF","993366","FFFFCC","CCFFFF","660066","FF8080","0066CC","CCCCFF","000080","FF00FF","FFFF00","00FFFF","800080","800000","008080","0000FF","00CCFF","CCFFFF","CCFFCC","FFFF99","99CCFF","FF99CC","CC99FF","FFCC99","3366FF","33CCCC","99CC00","FFCC00","FF9900","FF6600","666699","969696","003366","339966","003300","333300","993300","993366","333399","333333"];
+function xTint(hex, t) { if (!t) return hex; const c = [0, 2, 4].map(i => parseInt(hex.substr(i, 2), 16)); return c.map(v => { v = t < 0 ? v * (1 + t) : v + (255 - v) * t; return Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"); }).join("").toUpperCase(); }
+async function xlsxParse(buf) {
+  const zip = await JSZip.loadAsync(buf), z = {}; for (const n of Object.keys(zip.files)) if (/^xl\/.*\.(xml|rels)$/.test(n)) z[n] = await zip.files[n].async("string");
+  const P = n => z[n] ? new DOMParser().parseFromString(z[n], "text/xml") : null;
+  const q = (n, t) => [...n.getElementsByTagName(t)], A = (e, k) => e && e.getAttribute(k);
+  const theme = []; { const th = P("xl/theme/theme1.xml"); if (th) { const cs = th.getElementsByTagName("a:clrScheme")[0]; if (cs) { const order = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]; order.forEach(o => { const e = cs.getElementsByTagName("a:" + o)[0]; const c = e && e.firstElementChild; theme.push(c ? (A(c, "val") === "windowText" ? "000000" : A(c, "val") === "window" ? "FFFFFF" : (A(c, "lastClr") || A(c, "val"))) : "000000"); }); } } }
+  const col = e => { if (!e) return ""; const r = A(e, "rgb"), t = A(e, "theme"), i = A(e, "indexed"), tn = parseFloat(A(e, "tint") || 0); if (r) return "#" + r.slice(-6); if (t != null && theme[+t]) return "#" + xTint(theme[+t], tn); if (i != null && XIDX[+i]) return "#" + XIDX[+i]; return ""; };
+  const txtOf = si => [...si.children].filter(k => k.tagName === "t" || k.tagName === "r").map(k => k.tagName === "t" ? k.textContent : [...k.children].filter(x => x.tagName === "t").map(x => x.textContent).join("")).join("");   /* ふりがな(rPh)は除く */
+  const sst = []; { const s = P("xl/sharedStrings.xml"); if (s) q(s, "si").forEach(si => sst.push(txtOf(si))); }
+  const st = P("xl/styles.xml"), fills = [], fonts = [], nf = {}, xfs = [];
+  if (st) {
+    q(st, "fill").forEach(f => { const pf = f.getElementsByTagName("patternFill")[0]; fills.push(pf && A(pf, "patternType") === "solid" ? col(pf.getElementsByTagName("fgColor")[0]) : ""); });
+    const fo = st.getElementsByTagName("fonts")[0]; if (fo) [...fo.children].forEach(f => { const c = f.getElementsByTagName("color")[0], sz = f.getElementsByTagName("sz")[0]; fonts.push({ b: !!f.getElementsByTagName("b")[0], c: col(c), sz: sz ? +A(sz, "val") : 0 }); });
+    q(st, "numFmt").forEach(n => nf[A(n, "numFmtId")] = A(n, "formatCode"));
+    const cx = st.getElementsByTagName("cellXfs")[0]; if (cx) [...cx.children].forEach(x => { const al = x.getElementsByTagName("alignment")[0]; xfs.push({ fill: fills[+A(x, "fillId")] || "", font: fonts[+A(x, "fontId")] || {}, nf: A(x, "numFmtId"), h: al ? A(al, "horizontal") : "", v: al ? A(al, "vertical") : "", wrap: al ? A(al, "wrapText") === "1" : false }); });
+  }
+  const isDate = id => { const c = nf[id]; if (c) return /[ymd]/i.test(c.replace(/"[^"]*"/g, "")) && !/\[h\]/.test(c); return (+id >= 14 && +id <= 22) || (+id >= 45 && +id <= 47); };
+  const fmtDate = (v, id) => { const d = new Date(Math.round((v - 25569) * 864e5)); const code = (nf[id] || "").replace(/"[^"]*"/g, "").toLowerCase(); const Y = d.getUTCFullYear(), M = d.getUTCMonth() + 1, D = d.getUTCDate(); const hh = d.getUTCHours(), mm = String(d.getUTCMinutes()).padStart(2, "0"); if (/h/.test(code) && !/[yd]/.test(code)) return hh + ":" + mm; if (/yy/.test(code)) return Y + "/" + M + "/" + D; return M + "/" + D; };
+  const wb = P("xl/workbook.xml"), rel = P("xl/_rels/workbook.xml.rels"), rmap = {}; if (rel) q(rel, "Relationship").forEach(r => rmap[A(r, "Id")] = A(r, "Target"));
+  const sheets = q(wb, "sheet").map(s => { const t = rmap[A(s, "r:id")] || ""; return { name: A(s, "name"), path: "xl/" + t.replace(/^\/?(xl\/)?/, "") }; });
+  const out = sheets.map(sh => {
+    const d = P(sh.path); if (!d) return { name: sh.name, html: "" };
+    const cols = []; q(d, "col").forEach(c => { for (let i = +A(c, "min"); i <= Math.min(+A(c, "max"), +A(c, "min") + 200); i++) cols[i] = +A(c, "width"); });
+    const merges = {}, skip = new Set(); q(d, "mergeCell").forEach(m => { const [a1, b1] = A(m, "ref").split(":"); const p = r => { const m2 = /([A-Z]+)(\d+)/.exec(r); let c = 0; for (const ch of m2[1]) c = c * 26 + ch.charCodeAt(0) - 64; return [c, +m2[2]]; }; const [c1, r1] = p(a1), [c2, r2] = p(b1 || a1); merges[c1 + "," + r1] = [c2 - c1 + 1, r2 - r1 + 1]; for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (c !== c1 || r !== r1) skip.add(c + "," + r); });
+    const rows = {}; let maxC = 0, maxR = 0; q(d, "row").forEach(r => { const rn = +A(r, "r"); rows[rn] = { ht: A(r, "ht"), cells: {} }; [...r.children].forEach(c => { const m = /([A-Z]+)(\d+)/.exec(A(c, "r")); let cn = 0; for (const ch of m[1]) cn = cn * 26 + ch.charCodeAt(0) - 64; const t = A(c, "t"), v = c.getElementsByTagName("v")[0], xf = xfs[+(A(c, "s") || 0)] || {}; let txt = ""; if (t === "s" && v) txt = sst[+v.textContent] || ""; else if (t === "inlineStr") txt = txtOf(c); else if (v) { txt = v.textContent; if (t !== "str" && t !== "b" && t !== "e" && txt !== "" && !isNaN(+txt)) txt = isDate(xf.nf) ? fmtDate(+txt, xf.nf) : String(+(+txt).toFixed(6)); } rows[rn].cells[cn] = { txt, xf }; maxC = Math.max(maxC, cn); maxR = Math.max(maxR, rn); }); });
+    const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+    const dcw = +(A(d.getElementsByTagName("sheetFormatPr")[0], "defaultColWidth") || 8.43); let tw = 0; for (let c = 1; c <= maxC; c++) tw += Math.round((cols[c] || dcw) * 7 + 5);
+    let h = "<table style='border-collapse:collapse;table-layout:fixed;width:" + tw + "px;font-family:-apple-system,sans-serif;background:#fff'><colgroup>"; for (let c = 1; c <= maxC; c++) h += "<col style='width:" + Math.round((cols[c] || dcw) * 7 + 5) + "px'>"; h += "</colgroup>";
+    for (let r = 1; r <= maxR; r++) { const row = rows[r]; h += "<tr style='height:" + (row && row.ht ? Math.round(row.ht * 1.33) : 20) + "px'>"; for (let c = 1; c <= maxC; c++) { if (skip.has(c + "," + r)) continue; const cell = row && row.cells[c], xf = cell ? cell.xf : {}, mg = merges[c + "," + r]; let sty = "border:1px solid #d8d8dc;padding:1px 3px;overflow:hidden;"; if (xf.fill) sty += "background:" + xf.fill + ";"; if (xf.font && xf.font.c) sty += "color:" + xf.font.c + ";"; if (xf.font && xf.font.b) sty += "font-weight:600;"; if (xf.font && xf.font.sz) sty += "font-size:" + Math.round(xf.font.sz * 1.2) + "px;"; sty += "text-align:" + (xf.h === "center" || xf.h === "centerContinuous" ? "center" : xf.h === "right" ? "right" : "left") + ";vertical-align:" + (xf.v === "top" ? "top" : xf.v === "bottom" ? "bottom" : "middle") + ";" + (xf.wrap ? "white-space:pre-wrap;" : "white-space:nowrap;"); h += "<td" + (mg ? " colspan=" + mg[0] + " rowspan=" + mg[1] : "") + " style='" + sty + "'>" + esc(cell ? cell.txt : "") + "</td>"; } h += "</tr>"; }
+    return { name: sh.name, html: h + "</table>" };
+  });
+  return out;
+}
+async function showXlsx(buf, title) {
+  if (!window.JSZip) await loadScript(JSZIPURL);
+  const sheets = await xlsxParse(buf); if (!sheets.length) throw new Error("表を読めません");
+  let o = document.getElementById("xv"); if (o) o.remove(); o = document.createElement("div"); o.id = "xv";
+  o.style.cssText = "position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column";
+  const bar = document.createElement("div"); bar.style.cssText = "display:flex;align-items:center;gap:6px;padding:calc(10px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--bd)";
+  const cl = document.createElement("button"); cl.className = "sub"; cl.textContent = "閉じる"; cl.onclick = () => o.remove();
+  const tt = document.createElement("div"); tt.style.cssText = "flex:1;font-size:13px;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"; tt.textContent = title.replace(/\.[^.]+$/, "");
+  const zm = document.createElement("button"); zm.className = "sub"; zm.textContent = "−"; const zp = document.createElement("button"); zp.className = "sub"; zp.textContent = "＋"; bar.append(cl, tt, zm, zp);
+  const tabs = document.createElement("div"); tabs.style.cssText = "display:flex;gap:6px;padding:6px 12px;overflow-x:auto;border-bottom:1px solid var(--bd)"; tabs.style.display = sheets.length > 1 ? "flex" : "none";
+  const sc = document.createElement("div"); sc.style.cssText = "flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#f0f0f4;touch-action:pan-x pan-y"; const inner = document.createElement("div"); inner.style.cssText = "transform-origin:0 0;width:max-content"; sc.appendChild(inner);
+  o.append(bar, tabs, sc); document.body.appendChild(o);
+  let Z = 1; const setZ = z => { Z = Math.max(0.25, Math.min(3, z)); inner.style.zoom = Z; };
+  const show = i => { inner.innerHTML = sheets[i].html; [...tabs.children].forEach((b, k) => b.classList.toggle("on", k === i)); const w = inner.firstChild ? inner.firstChild.offsetWidth : 0; setZ(w ? Math.max(0.55, Math.min(1, (sc.clientWidth - 8) / w)) : 1); sc.scrollTo(0, 0); };
+  sheets.forEach((s, i) => { const b = document.createElement("button"); b.className = "sub"; b.textContent = s.name; b.style.flex = "none"; b.onclick = () => show(i); tabs.appendChild(b); });
+  zm.onclick = () => setZ(Z / 1.25); zp.onclick = () => setZ(Z * 1.25); show(0);
+  let d0 = 0, z0 = 1; const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  sc.addEventListener("touchstart", e => { if (e.touches.length === 2) { d0 = dist(e.touches); z0 = Z; } }, { passive: true });
+  sc.addEventListener("touchmove", e => { if (e.touches.length === 2 && d0) { if (e.cancelable) e.preventDefault(); setZ(z0 * dist(e.touches) / d0); } }, { passive: false });
+  sc.addEventListener("touchend", e => { if (e.touches.length < 2) d0 = 0; }, { passive: true });
+}
 async function openDoc(id, f) {   /* Excel・Word・PowerPointは、端末に取り込んでダウンロードの形で渡す（iPhone標準のプレビューが開く）。2回目からは端末から即 */
   try {
     let b = await idbGet("kv", "favd:" + f.rel).catch(() => null);
     if (!b) { b = await downloadBlob(id); if (b.size < 60e6) idbPut("kv", "favd:" + f.rel, b).catch(() => {}); }
+    if (f.ext === "xlsx" || f.ext === "xlsm") { try { await showXlsx(await b.arrayBuffer(), f.name); return; } catch (e) { setStat("表を表示できませんでした: " + e.message); } }
     const u = URL.createObjectURL(new Blob([b], { type: MIME[f.ext] || "application/octet-stream" })), an = document.createElement("a");
     an.href = u; an.download = f.name; an.style.display = "none"; document.body.appendChild(an); an.click(); an.remove(); setTimeout(() => URL.revokeObjectURL(u), 120000);
   } catch (e) { window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); }
@@ -691,7 +750,7 @@ async function favUpload(files) {
 }
 function favVis() {   /* キーボード・本・ノート・メニュー・設定が出ているあいだは隠す */
   const bar = $("favbar"); if (!bar) return; const vv = window.visualViewport, kb = vv && (innerHeight - vv.height > 120);
-  const busy = kb || $("shelf").style.display === "flex" || $("shelf").style.display === "block" || $("res").children.length > 0 || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || document.activeElement === $("vq");
+  const busy = kb || $("shelf").style.display === "flex" || $("shelf").style.display === "block" || $("res").children.length > 0 || $("viewer").style.display === "flex" || document.body.classList.contains("npanel") || $("drawer").classList.contains("open") || $("settings").style.display === "block" || $("addp").style.display === "flex" || document.activeElement === $("q") || !!document.getElementById("xv") || document.activeElement === $("vq");
   bar.style.display = busy ? "none" : ""; document.body.classList.toggle("hasfav", !busy);
 }
 function initFav() {
