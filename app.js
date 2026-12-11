@@ -551,13 +551,25 @@ function hl(el, text, terms) {
 function tree() {
   const s = $("src").value, m = {}; IX.files.forEach(f => { if (f.dead || !inScope(f, s)) return; const a = f.top1 || "(直下)", b = f.top2 || "(直下)"; m[a] = m[a] || {}; m[a][b] = (m[a][b] || 0) + 1; }); return m;
 }
-function fillT1() { const t = $("t1"); t.innerHTML = '<option value="">すべての分類</option>'; Object.keys(tree()).sort().forEach(k => { const o = document.createElement("option"); o.value = o.textContent = k; t.appendChild(o); }); $("t2").innerHTML = '<option value="">すべての科/種別</option>'; }
+let T1FLAT = "";   /* 範囲に「分類」が1つしかないとき（例: コアカンのフォルダ）は、その下の年度などを、最初の選択肢に並べる */
+function fillT1() {
+  const t = $("t1"), tr = tree(), keys = Object.keys(tr); T1FLAT = "";
+  const natc = (x, y) => x.localeCompare(y, "ja", { numeric: true });
+  if (keys.length === 1 && Object.keys(tr[keys[0]]).length > 1) {
+    T1FLAT = keys[0]; const m = tr[keys[0]], names = Object.keys(m).sort(natc);
+    t.innerHTML = '<option value="">' + (names.every(n => /年度/.test(n)) ? "すべての年度" : "すべての分類") + '</option>';
+    names.forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k.replace(new RegExp("^" + keys[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[ 　]*"), "") + " (" + m[k] + ")"; t.appendChild(o); });
+    $("t2").style.display = "none"; $("t2").innerHTML = '<option value="">すべての科/種別</option>'; return;
+  }
+  $("t2").style.display = "";
+  t.innerHTML = '<option value="">すべての分類</option>'; keys.sort().forEach(k => { const o = document.createElement("option"); o.value = o.textContent = k; t.appendChild(o); }); $("t2").innerHTML = '<option value="">すべての科/種別</option>';
+}
 function updFBadge() {   // 絞り込みを閉じていても、使っている条件の数が分かるようにする
   const n = [$("t1").value, $("t2").value, $("ext").value, +$("yf").value ? 1 : 0, $("pn").checked ? 0 : 1].filter(Boolean).length;
   const open = $("filters").classList.contains("open"); const b = $("ftoggle");
   b.textContent = "絞り込み" + (n ? "（" + n + "件適用中）" : "") + (open ? " ▴" : " ▾"); b.classList.toggle("on", n > 0);
 }
-function filters() { return { src: $("src").value, top1: $("t1").value, top2: $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked, mode: curMode() }; }
+function filters() { return { src: $("src").value, top1: T1FLAT || $("t1").value, top2: T1FLAT ? $("t1").value : $("t2").value, ext: $("ext").value, year: +$("yf").value, prefNew: $("pn").checked, mode: curMode() }; }
 async function run() {
   const q = $("q").value.trim(); if (!q) return; if (!IX) { PENDQ = true; setStat("準備ができたら検索します…"); return; } setStat("検索中…");
   let r; try { r = await search(q, filters()); } catch (e) { setStat("検索エラー: " + e.message); return; }
@@ -1187,7 +1199,7 @@ function bind() {
   $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
   loadFolders(); renderSeg(); { const p0 = tabPrefs(); $("src").value = [...$("src").options].some(o => o.value === p0.start) ? p0.start : "参考書"; } renderSeg(); /* 起動時のタブ（既定は参考書） */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
   initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
-  $("t1").onchange = () => { const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
+  $("t1").onchange = () => { if (T1FLAT) { if ($("q").value) run(); return; } const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
   ["t1", "t2", "ext", "yf", "pn"].forEach(i => $(i).addEventListener("change", updFBadge));
   ["t2", "ext", "yf", "pn"].forEach(i => $(i).onchange = () => { if ($("q").value) run(); });
   $("nclose").onclick = closeNote; $("nup").onclick = () => NOTE_CUR && openUpNote(NOTE_CUR); $("dnotego").onclick = noteSyncNow; $("dnoteint").onchange = setNoteInterval;
