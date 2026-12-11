@@ -54,7 +54,7 @@ async function showAddState() {
   box.innerHTML = rows.map(i => "<div style='padding:8px 0;border-top:1px solid var(--bd)'><div style='display:flex'><span style='flex:1;font-weight:500'>" + i.name.replace(/[<&]/g, "") + "</span><span style='color:" + (i.state === "失敗" ? "#d1332a" : "var(--mu)") + "'>" + i.state + "</span></div><div style='color:var(--mu)'>" + i.cat + (i.dir ? " / " + i.dir.replace(/[<&]/g, "").split("/").join(" / ") : "") + (i.sub && i.state !== "処理中" ? "（" + i.sub.replace(/[<&]/g, "") + "）" : "") + "</div>" + (i.state === "処理中" || i.state === "待機中" ? "<div style='height:3px;background:var(--seg);border-radius:2px;margin-top:6px'><div style='width:" + (i.pct || 0) + "%;height:3px;background:#22a06b;border-radius:2px'></div></div>" : "") + "</div>").join("");
   clearTimeout(ADD_TM); if ($("addp").style.display !== "none" && rows.length) ADD_TM = setTimeout(showAddState, 8000);
 }
-function openAdd(on) { $("addp").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); renderAddSel(); showAddState(); } }
+function openAdd(on) { $("addp").style.display = on ? "flex" : "none"; if (on) { slideIn($("addp")); openDrawer(false); renderAddSel(); showAddState(); } }
 
 /* ---------- 設定 ---------- */
 const DEF = { clientId: "728337361784-l408enh4jdvp889ino0ig58u0e6ls1ks.apps.googleusercontent.com",   // Client IDは公開してよい値（秘密ではない）
@@ -953,15 +953,18 @@ function refreshBar() {   // 状態バーの色を、背景色に改めて決め
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => { const c = m.content, n = m.cloneNode(); n.content = c; m.replaceWith(n); });
 }
 let DRT = 0;
+let RET = false;   /* メニューから開いた画面は、閉じるとメニューへ戻る */
+function backMenu() { if (RET) { RET = false; setTimeout(() => openDrawer(true), 60); } }
+function slideIn(el) { el.classList.remove("sin"); void el.offsetWidth; el.classList.add("sin"); }
 function openDrawer(on) { const d = $("drawer"); clearTimeout(DRT); if (on) { d.classList.add("anim"); void d.offsetWidth; d.classList.add("open"); } else { d.classList.remove("open"); DRT = setTimeout(() => d.classList.remove("anim"), 300); } $("dscrim").style.display = on ? "block" : "none"; if (!on) { setTimeout(refreshBar, 50); setTimeout(refreshBar, 400); } if (on) { renderDrawer(); $("dkey").value = CFG.folderKey || ""; $("dmsg").textContent = FMSG; syncFolders(false); if (!NSYNC) showNoteStatus(); } }
 function renderDrawer() {
   const box = $("dlist"); box.innerHTML = "";
   if (!FOLDERS.length) { const e = document.createElement("div"); e.className = "dempty"; e.textContent = "まだフォルダがありません。"; box.appendChild(e); }
   FOLDERS.forEach(f => {
     const r = document.createElement("div"); r.className = "drow";
-    const n = document.createElement("div"); n.className = "dname"; n.innerHTML = '<svg class="fico" width="38" height="38"><use href="#ico-folder"/></svg>'; const nm = document.createElement("span"); nm.textContent = f.name; const c = document.createElement("small"); c.textContent = "　" + folderCount(f) + "冊"; nm.appendChild(c); n.appendChild(nm);
-    n.onclick = () => openEditor(f);
-        const de = document.createElement("button"); de.className = "sub"; de.textContent = "削除"; de.onclick = () => { if (!confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[f.id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== f.id); saveFolders(); syncFolders(false); renderSeg(); renderDrawer(); $("src").onchange(); };
+    const n = document.createElement("div"); n.className = "dname"; n.innerHTML = '<svg class="fico" width="22" height="22"><use href="#ico-folder"/></svg>'; const nm = document.createElement("span"); nm.textContent = f.name; const c = document.createElement("small"); c.textContent = folderCount(f); n.appendChild(nm); n.appendChild(c);
+    n.onclick = () => { openEditor(f); RET = true; };
+        const de = document.createElement("button"); de.className = "sub"; de.textContent = "削除"; de.className = "sub ddel"; de.onclick = () => { if (!confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[f.id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== f.id); saveFolders(); syncFolders(false); renderSeg(); renderDrawer(); $("src").onchange(); };
     r.append(n, de); box.appendChild(r);
   });
 }
@@ -1020,7 +1023,7 @@ function mergeGn(list) {
   list.forEach(r => { const k = gnNm(r.k || ""); if (!k || !(r.t > (T[k] || 0))) return; E = E.filter(e => gnNm(e.k) !== k); if (r.u) E.push({ k: r.k, u: r.u }); T[k] = r.t; ch = true; });
   if (ch) { gnWrite(E); try { localStorage.setItem("hs_gnt", JSON.stringify(T)); } catch (e) {} if ($("shelf") && $("shelf").style.display === "flex") buildShelf(); }
 }
-function openShelf(on) { document.body.classList.toggle("lock", !!on); $("shelf").style.display = on ? "flex" : "none"; if (on) { openDrawer(false); buildShelf(); } }
+function openShelf(on) { document.body.classList.toggle("lock", !!on); $("shelf").style.display = on ? "flex" : "none"; if (on) { slideIn($("shelf")); openDrawer(false); buildShelf(); } }
 const natCmp = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
 const SHELF_OPEN = new Set();
 async function askOpen(f) {   // 保存されていない本は、容量を見せて確認してから開く（読み込みに時間がかかるため）
@@ -1082,7 +1085,7 @@ let EDIT = null, SEL = new Set();
 function openEditor(f) {
   if (!IX) { alert("先に索引を取り込んでください。"); return; }
   EDIT = f; SEL = new Set(f ? f.rels : []); $("fname").value = f ? f.name : ""; $("fq").value = ""; $("frn").checked = false;
-  $("ftitle").textContent = f ? "フォルダを編集" : "フォルダを作る"; $("fed").style.display = "flex"; openDrawer(false); buildEditorList();
+  $("ftitle").textContent = f ? "フォルダを編集" : "フォルダを作る"; $("fed").style.display = "flex"; slideIn($("fed")); openDrawer(false); buildEditorList();
 }
 function closeEditor() { $("fed").style.display = "none"; EDIT = null; }
 function editorBooks() { return IX.files.filter(x => !x.dead && x.src === SRC_BOOK && !x.parentRel && (!isMag(x) || $("frn").checked || SEL.has(x.rel))).sort(natCmp); }
@@ -1106,7 +1109,7 @@ function saveEditor() {
   const rels = [...SEL].filter(r => { const f = IX.files.find(x => x.rel === r); return !(f && f.parentRel); });
   if (EDIT) { EDIT.name = name; EDIT.rels = rels; EDIT.t = Date.now(); } else FOLDERS.push({ id: Date.now().toString(36), name, rels, t: Date.now() });
   const sel = "f:" + (EDIT ? EDIT.id : FOLDERS[FOLDERS.length - 1].id);
-  saveFolders(); syncFolders(false); renderSeg(); closeEditor(); $("src").value = sel; markSeg(); $("src").onchange();
+  saveFolders(); syncFolders(false); renderSeg(); closeEditor(); RET = false; $("src").value = sel; markSeg(); $("src").onchange();
 }
 
 let PDFLIB = null, CUR = null;
@@ -1395,13 +1398,13 @@ function bind() {
   $("dkeysave").onclick = () => { CFG.folderKey = $("dkey").value.trim(); saveCfg(); $("dmsg").textContent = "同期中…"; syncFolders(true); };
   attachSuggest($("q"), $("sugg")); attachSuggest($("vq"), $("vsugg"));
   document.querySelectorAll(".dsync").forEach(s => { const hd = s.querySelector(".dsec"), b = document.createElement("div"); b.className = "dbody"; while (hd.nextSibling) b.appendChild(hd.nextSibling); s.appendChild(b); hd.onclick = () => s.classList.toggle("open"); });
-  $("dadd").onclick = () => openAdd(true); $("addclose").onclick = () => openAdd(false); $("addpick").onclick = () => $("addfile").click(); $("addgo").onclick = addSend;
+  $("dadd").onclick = () => { openAdd(true); RET = true; }; $("addclose").onclick = () => { openAdd(false); backMenu(); }; $("addpick").onclick = () => $("addfile").click(); $("addgo").onclick = addSend;
   $("addfile").onchange = e => { ADD_FILES = [...e.target.files]; e.target.value = ""; renderAddSel(); };
   initFav();
   document.querySelectorAll("#addseg button").forEach(b => b.onclick = () => { ADD_CAT = b.dataset.c; document.querySelectorAll("#addseg button").forEach(x => x.classList.toggle("on", x === b)); renderAddSel(); });
-  $("fchead").onclick = () => openEditor(null); $("dshelf").onclick = () => openShelf(true); $("sclose").onclick = () => openShelf(false); $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
+  $("fchead").onclick = () => { openEditor(null); RET = true; }; $("dshelf").onclick = () => { openShelf(true); RET = true; }; $("sclose").onclick = () => { openShelf(false); backMenu(); }; $("sq").oninput = filterShelf; $("snl").onchange = filterShelf; $("srn").onchange = buildShelf;
   try { if (localStorage.getItem("hs_hasnote") === "1" && ![...$("src").options].some(o => o.value === SRC_NOTE)) { const o = document.createElement("option"); o.value = SRC_NOTE; o.textContent = "UpNote"; $("src").appendChild(o); } } catch (e) {}   /* 前回ノートがあったなら、最初からUpNoteのタブを出しておく（あとから現れて組み変わるのを防ぐ） */
-  loadFolders(); renderSeg(); { const p0 = tabPrefs(); $("src").value = [...$("src").options].some(o => o.value === p0.start) ? p0.start : "参考書"; } renderSeg(); /* 起動時のタブ（既定は参考書） */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = closeEditor; $("fsave").onclick = saveEditor;
+  loadFolders(); renderSeg(); { const p0 = tabPrefs(); $("src").value = [...$("src").options].some(o => o.value === p0.start) ? p0.start : "参考書"; } renderSeg(); /* 起動時のタブ（既定は参考書） */ $("menubtn").onclick = () => openDrawer(true); $("dscrim").onclick = () => openDrawer(false); $("dnew").onclick = () => openEditor(null); $("fcancel").onclick = () => { closeEditor(); backMenu(); }; $("fsave").onclick = saveEditor;
   initMode(); $("fq").oninput = filterEditor; $("frn").onchange = buildEditorList; $("fall").onclick = () => selAll(true); $("fnone").onclick = () => selAll(false);
   $("t1").onchange = () => { if (T1FLAT) { if ($("q").value) run(); return; } const t = $("t2"); t.innerHTML = '<option value="">すべての科/種別</option>'; const m = tree()[$("t1").value] || {}; Object.keys(m).sort().forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k + " (" + m[k] + ")"; t.appendChild(o); }); if ($("q").value) run(); };
   ["t1", "t2", "ext", "yf", "pn"].forEach(i => $(i).addEventListener("change", updFBadge));
