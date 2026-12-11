@@ -621,7 +621,13 @@ async function run(o) {
 
 /* ---------- よく使う（画面の下の棚）: 検索結果・本棚の☆で追加 / ＋から直接アップロード（検索には入れない） ---------- */
 let FAV = []; try { FAV = JSON.parse(localStorage.getItem("hs_fav") || "[]"); } catch (e) {}
-const saveFav = () => { try { localStorage.setItem("hs_fav", JSON.stringify(FAV)); } catch (e) {} drawFav(); };
+let FIMG = {}; try { FIMG = JSON.parse(localStorage.getItem("hs_favimg") || "{}"); } catch (e) {}   /* 表紙・サムネイルを小さな画像として端末に覚えておき、起動の瞬間から出す */
+const saveFimg = () => { try { localStorage.setItem("hs_favimg", JSON.stringify(FIMG)); } catch (e) {} };
+async function cacheFavImg(rel, src) {
+  if (FIMG[rel]) return;
+  try { const b = await (await fetch(src)).blob(); const d = await new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ng; r.readAsDataURL(b); }); if (d.length < 80000) { FIMG[rel] = d; saveFimg(); } } catch (e) {}
+}
+const saveFav = () => { try { localStorage.setItem("hs_fav", JSON.stringify(FAV)); } catch (e) {} const keep = new Set(FAV.map(x => x.rel)); let ch = false; Object.keys(FIMG).forEach(k => { if (!keep.has(k)) { delete FIMG[k]; ch = true; } }); if (ch) saveFimg(); drawFav(); };
 const isFav = rel => FAV.some(x => x.rel === rel);
 function toggleFav(f) { const i = FAV.findIndex(x => x.rel === f.rel); if (i >= 0) FAV.splice(i, 1); else FAV.unshift({ k: "i", rel: f.rel, name: f.name, ext: f.ext }); saveFav(); }
 function favFile(x) { if (x.k === "i") return IX && IX.files.find(f => f.rel === x.rel && !f.dead); return { rel: x.rel, name: x.name, ext: x.ext, path: x.name, src: "fav", size: x.size }; }
@@ -643,9 +649,9 @@ function drawFav() {
   const bar = $("favbar"); if (!bar) return; const row = $("favrow"); row.innerHTML = "";
   FAV.forEach(x => {
     const it = document.createElement("div"); it.className = "fit"; const f = favFile(x);
-    let cv; if (f && x.k === "i") cv = coverEl(f, null); else { cv = document.createElement("div"); cv.className = "cv0"; cv.textContent = (x.ext || "").toUpperCase(); }
-    cv.className = cv.tagName === "IMG" ? "fcvi" : "fcv0i"; cv.onclick = null;
-    if (cv.tagName !== "IMG") favThumb(x, f).then(u => { if (u && cv.isConnected) { const im = document.createElement("img"); im.className = "fcvi"; im.src = u; im.alt = ""; im.onerror = () => im.replaceWith(cv); cv.replaceWith(im); } }).catch(() => {});
+    let cv; if (FIMG[x.rel]) { cv = document.createElement("img"); cv.src = FIMG[x.rel]; cv.alt = ""; } else if (f && x.k === "i") cv = coverEl(f, null); else { cv = document.createElement("div"); cv.className = "cv0"; cv.textContent = (x.ext || "").toUpperCase(); }
+    cv.className = cv.tagName === "IMG" ? "fcvi" : "fcv0i"; cv.onclick = null; if (cv.tagName === "IMG" && !FIMG[x.rel]) cacheFavImg(x.rel, cv.src);
+    if (cv.tagName !== "IMG") favThumb(x, f).then(u => { if (u && cv.isConnected) { cacheFavImg(x.rel, u); const im = document.createElement("img"); im.className = "fcvi"; im.src = u; im.alt = ""; im.onerror = () => im.replaceWith(cv); cv.replaceWith(im); } }).catch(() => {});
     const nm = document.createElement("div"); nm.className = "fnm"; nm.textContent = x.name.replace(/\.[^.]+$/, "");
     it.append(cv, nm); let tm = 0, lp = false;
     it.addEventListener("touchstart", () => { lp = false; tm = setTimeout(() => { lp = true; if (confirm("「" + x.name + "」を、よく使うから外しますか？\n（資料そのものは消えません）")) { FAV = FAV.filter(y => y !== x); saveFav(); } }, 600); }, { passive: true });
@@ -1312,7 +1318,7 @@ function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
   $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所"; try { localStorage.setItem("hs_info", $("info").textContent); } catch (e) {}
-  updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); idleDo(() => syncFolders(false), 4000); idleDo(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
+  if (FAV.some(x => !FIMG[x.rel])) drawFav(); updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); idleDo(() => syncFolders(false), 4000); idleDo(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
 }
 async function boot() {
   try { const t = localStorage.getItem("hs_info"); if (t) $("info").textContent = t; } catch (e) {}
