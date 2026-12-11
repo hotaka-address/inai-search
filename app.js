@@ -178,14 +178,14 @@ async function listChildren(parent) {
 }
 async function downloadBuf(id, onProg) {
   const t = await needToken();
-  const r = await fetch(API + "files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + t } });
+  const r = await fetch(API + "files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + t }, signal });
   if (!r.ok) throw new Error("ダウンロード失敗 " + r.status);
   const total = +r.headers.get("content-length") || 0; const rd = r.body.getReader(); const parts = []; let got = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (onProg) onProg(got, total); }
   const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
   return out.buffer;
 }
-async function downloadBlob(id, onProg) {   // 大きいPDF用: 連結せずBlobのまま保持（メモリを節約）
+async function downloadBlob(id, onProg, signal) {   // 大きいPDF用: 連結せずBlobのまま保持（メモリを節約）
   const t = await needToken();
   const r = await fetch(API + "files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + t } });
   if (!r.ok) throw new Error("ダウンロード失敗 " + r.status);
@@ -205,10 +205,10 @@ async function rcStore(f, id, blob) {
   try { await idbPut("kv", "rcd:" + f.rel, blob); await idbPut("kv", "rcm:" + f.rel, { rel: f.rel, id, name: f.name, size: blob.size, t: Date.now() }); await rcPrune(); }
   catch (e) { try { await rcDel(f.rel); } catch (e2) {} }
 }
-async function rcFetch(f, id) {    // 開いている間に、裏で全体を取り込む（次回から即開く）
+async function rcFetch(f, id, signal) {    // 開いている間に、裏で全体を取り込む（次回から即開く）
   if (f.ext !== "pdf" || SAVED.has(f.rel) || RCING.has(f.rel) || (f.size && f.size > RC_ONE)) return;
   RCING.add(f.rel);
-  try { if (await idbGet("kv", "rcm:" + f.rel)) return; const blob = await downloadBlob(id); if (blob.size <= RC_ONE) await rcStore(f, id, blob); } catch (e) {}
+  try { if (await idbGet("kv", "rcm:" + f.rel)) return; const blob = await downloadBlob(id, null, signal); if (signal && signal.aborted) return; if (blob.size <= RC_ONE) await rcStore(f, id, blob); } catch (e) {}
   finally { RCING.delete(f.rel); }
 }
 /* ---------- オフライン保存（よく使う本をこの端末に保存して、Driveを使わず即開く） ---------- */
@@ -1116,9 +1116,13 @@ let PDFLIB = null, CUR = null;
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("pdf.jsを読み込めません（ネット接続を確認）")); document.head.appendChild(s); }); }
 let OPEN_OPTS = {};
 function setViewerMode(o) { document.body.classList.toggle("vover", !!o.overlay || window.innerWidth < 900); }
+let OPENSEQ = 0, OPENAC = null, LTASK = null;
 async function openFile(f, page, opts) {
   if (f.src === SRC_NOTE) return openNote(f, opts);
   opts = opts || {}; OPEN_OPTS = opts; setViewerMode(opts);
+  /* 新しく開くとき、前の読み込みは中止する（重い本を待たされない） */
+  try { if (OPENAC) OPENAC.abort(); } catch (e) {} try { if (LTASK) LTASK.destroy(); } catch (e) {} LTASK = null;
+  const my = ++OPENSEQ, ac = OPENAC = new AbortController(), stale = () => my !== OPENSEQ;
   const resume = { q: $("q").value, open: { rel: f.rel, page } };
   let sv = f.ext === "pdf" && SAVED.get(f.rel), rcache = false;
   if (!sv && f.ext === "pdf") { const m = await idbGet("kv", "rcm:" + f.rel).catch(() => null); if (m) { sv = m; rcache = true; } }
@@ -1130,28 +1134,32 @@ async function openFile(f, page, opts) {
       if (blob) {
         $("viewer").style.display = "flex"; $("vtitle").textContent = f.name; $("vstat").textContent = "読み込み中…"; $("vsave").textContent = saveLabel(f); setVdrive(f);
         if (!window.pdfjsLib) await loadScript(PDFJS); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
-        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+        const bb = new Uint8Array(await blob.arrayBuffer()); if (stale()) return; const doc = await (LTASK = pdfjsLib.getDocument({ data: bb })).promise;
+        if (stale()) { try { doc.destroy(); } catch (e) {} return; }
         if (CUR && CUR.io) CUR.io.disconnect();
         CUR = { doc, f, id: sv.id, zoom: 1, cands: opts.cands, terms: opts.terms }; await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); if (f.src === "fav") snapFav(f.rel, doc); return;
       }
-    } catch (e) { $("viewer").style.display = "none"; setStat("保存データを開けませんでした。Driveから開きます: " + e.message); }
+    } catch (e) { if (stale()) return; $("viewer").style.display = "none"; setStat("保存データを開けませんでした。Driveから開きます: " + e.message); }
   }
   try {
-    await needToken(resume); const id = await resolveDriveId(f);
+    await needToken(resume); const id = await resolveDriveId(f); if (stale()) return;
     if (f.ext !== "pdf") { openDoc(id, f); return; }
     $("viewer").style.display = "flex"; $("vtitle").textContent = f.name; $("vstat").textContent = "読み込み中…"; $("vsave").textContent = saveLabel(f); setVdrive(f);
     if (!window.pdfjsLib) { await loadScript(PDFJS); }
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     const tok = getToken(); const url = API + "files/" + id + "?alt=media"; let doc;
-    try { doc = await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
+    try { doc = await (LTASK = pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true })).promise; }
     catch (e) {
-      const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "ダウンロード中 " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
+      if (stale()) return;
+      const blob = await downloadBlob(id, (g, t) => { if (!stale()) $("vstat").textContent = "ダウンロード中 " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; }, ac.signal);
+      if (stale()) return;
       if (blob.size <= RC_ONE) rcStore(f, id, blob);
-      doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      doc = await (LTASK = pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) })).promise;
     }
+    if (stale()) { try { doc.destroy(); } catch (e) {} return; }
     if (CUR && CUR.io) CUR.io.disconnect();
-    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; rcFetch(f, id); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); if (f.src === "fav") snapFav(f.rel, doc);
-  } catch (e) { $("vstat").textContent = "開けません: " + e.message; setStat("開けません: " + e.message); }
+    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; rcFetch(f, id, ac.signal); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); if (f.src === "fav") snapFav(f.rel, doc);
+  } catch (e) { if (stale()) return; $("vstat").textContent = "開けません: " + e.message; setStat("開けません: " + e.message); }
 }
 /* 連続スクロール表示: 全ページ分の枠を作り、画面の近くのページだけ描画する */
 function renderCands() {
@@ -1380,7 +1388,7 @@ async function noteSyncNow() {
 }
 
 /* ---------- 設定 ---------- */
-const APPV = "hs-v142";
+const APPV = "hs-v143";
 async function showVer() { let c = ""; try { c = (await caches.keys()).filter(k => /^hs-v/.test(k)).sort().join(", "); } catch (e) {} const el = $("s_ver"); if (el) el.textContent = "表示中のアプリ: " + APPV + (c ? "　／　保存済みの版: " + c : ""); }
 function openSettings() { showVer();
   $("s_cid").value = CFG.clientId; $("s_key").value = CFG.geminiKey; $("s_fold").value = CFG.indexFolder; $("s_rh").value = CFG.rootHosp; $("s_rb").value = CFG.rootBook; $("s_fake").checked = CFG.fake; $("s_hint").value = CFG.loginHint || "";
