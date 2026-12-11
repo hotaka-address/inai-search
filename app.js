@@ -637,14 +637,8 @@ function openFav(x) {
   const f = favFile(x); if (!f) { setStat("この資料は、いまの索引にありません"); return; } openFile(f, 1, { overlay: true });
 }
 const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12", xls: "application/vnd.ms-excel", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ppt: "application/vnd.ms-powerpoint", rtf: "application/rtf", txt: "text/plain", md: "text/plain" };
-async function openDoc(id, f) {   /* Excel・Word・PowerPointは、ファイルをこの端末に取り込み、iPhone標準のプレビュー（拡大縮小できる）で開く。2回目からは端末から即開く */
-  const w = window.open("", "_blank"); const fall = () => { if (w) w.close(); window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); };
-  try {
-    let b = await idbGet("kv", "favd:" + f.rel).catch(() => null);
-    if (!b) { b = await downloadBlob(id); if (b.size < 60e6) idbPut("kv", "favd:" + f.rel, b).catch(() => {}); }
-    const u = URL.createObjectURL(new Blob([b], { type: MIME[f.ext] || "application/octet-stream" }));
-    if (w) w.location.href = u; else location.href = u;
-  } catch (e) { fall(); }
+function openDoc(id, f) {   /* Excel・Word・PowerPointは「ダウンロード」の形で開く。iPhoneが標準のプレビュー（拡大縮小できる）を出す */
+  window.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
 }
 const FTH = new Map();   /* 先頭ページの小さな画像（Driveが作るサムネイル）。表紙のない資料のアイコンにする */
 async function favThumb(x, f) {
@@ -768,7 +762,7 @@ function placePill(noAnim) {   /* 選択中のタブの下で、白い丸みの�
 }
 window.addEventListener("resize", () => placePill(true));
 function renderSeg() {
-  const sel = $("src"), seg = $("seg"); seg.innerHTML = ""; if (!SEGPILL) { SEGPILL = document.createElement("div"); SEGPILL.className = "segpill np"; } seg.appendChild(SEGPILL);
+  const sel = $("src"), seg = $("seg"); seg.innerHTML = ""; seg.classList.remove("pre"); if (!SEGPILL) { SEGPILL = document.createElement("div"); SEGPILL.className = "segpill np"; } seg.appendChild(SEGPILL);
   [...sel.options].filter(o => o.value.startsWith("f:")).forEach(o => o.remove());
   FOLDERS.forEach(f => { const o = document.createElement("option"); o.value = "f:" + f.id; o.textContent = f.name; sel.appendChild(o); });
   if (![...sel.options].some(o => o.value === sel.value)) sel.value = "";
@@ -784,6 +778,7 @@ function renderSeg() {
   });
   const eb = document.createElement("button"); eb.className = "tabedit"; eb.setAttribute("aria-label", "タブの編集"); eb.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'; eb.onclick = openTabEdit; seg.appendChild(eb);
   markSeg();
+  try { localStorage.setItem("hs_seghtml", [...seg.children].filter(k => !k.classList.contains("segpill")).map(k => k.outerHTML).join("")); } catch (e) {}   /* 次の起動で、最初からタブを出すために覚える */
 }
 function closePop() { const o = document.getElementById("tabpop"); if (o) o.remove(); }
 let LIFT = null;   /* 長押しで持ち上げたタブ */

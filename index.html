@@ -193,6 +193,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;overflow:hi
 .fnm{font-size:10px;line-height:1.25;color:var(--mu);margin-top:3px;height:25px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 body.hasfav .wrap{padding-bottom:150px}
 @media (min-width:900px){#favbar{right:auto;width:400px}}
+#seg.pre button.on:not(.drag){background:var(--card)!important;box-shadow:0 1px 3px rgba(15,18,34,.14)!important}
 </style></head><body>
 <div id="dscrim"></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="ico-folder-c" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15a3 3 0 0 1 3-3h9l3.5 4H39a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z"/><path d="M28 12v10l3.5-2.5L35 22V12" stroke-width="1.8" style="stroke:var(--ac);fill:var(--tile)"/></symbol>
@@ -245,6 +246,7 @@ var a=document.createElement("div");a.className="fit fadd";a.innerHTML='<div cla
 <div class="row"><span class="qw"><input id="q" type="text" placeholder="例：急性膵炎の治療　/　膵炎 経腸栄養 いつから"><button id="qx" type="button" aria-label="入力を消す" tabindex="-1">×</button></span><button id="go">検索</button></div>
 <div id="sugg" class="sugg"></div>
 <div id="seg"></div>
+<script>(function(){try{var h=localStorage.getItem("hs_seghtml");if(!h)return;var s=document.getElementById("seg");s.innerHTML=h;s.classList.add("pre");var st="参考書";try{st=JSON.parse(localStorage.getItem("hs_tabs")||"{}").start||st}catch(e){}var bs=s.querySelectorAll("button[data-v]");for(var i=0;i<bs.length;i++){bs[i].classList.remove("on","drag");bs[i].style.transform="";if(bs[i].dataset.v===st)bs[i].classList.add("on")}}catch(e){}})();</script>
 <div id="fbar"><button class="sub" id="ftoggle">絞り込み ▾</button><button id="mbtn" class="sub" type="button" aria-label="検索方式の切り替え"></button></div>
 <div class="row filters" id="filters">
  <select id="src"><option value="">すべて</option><option value="院内資料">院内資料</option><option value="雑誌">雑誌</option><option value="参考書">参考書</option></select>
