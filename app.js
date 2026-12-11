@@ -649,8 +649,8 @@ function folderCount(f) { return IX ? IX.files.filter(x => !x.dead && !x.parentR
 /* 検索方式（意味／キーワード）は、範囲（すべて・UpNote・フォルダなど）ごとに、最後に選んだほうを覚える */
 function modeMap() { try { return JSON.parse(localStorage.getItem("hs_mode") || "{}"); } catch (e) { return {}; } }
 function curMode() { return modeMap()[$("src").value] || "sem"; }
-function markMode() { const m = curMode(); document.querySelectorAll("#mmode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); }
-function initMode() { document.querySelectorAll("#mmode button").forEach(b => b.onclick = () => { const M = modeMap(); M[$("src").value] = b.dataset.m; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }); markMode(); }
+function markMode() { const b = $("mbtn"); if (!b) return; const kw = curMode() === "kw"; b.classList.toggle("kw", kw); b.innerHTML = (kw ? "" : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>') + (kw ? "キーワード" : "意味"); }
+function initMode() { $("mbtn").onclick = () => { const M = modeMap(), k = $("src").value; M[k] = curMode() === "kw" ? "sem" : "kw"; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }; markMode(); }
 function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); placePill(); }
 /* ---------- 区分タブ: 並べ替え・表示/非表示・長押しメニュー・起動時のタブ ---------- */
 const TABK = "hs_tabs";
@@ -677,8 +677,10 @@ function renderSeg() {
   if (![...sel.options].some(o => o.value === sel.value)) sel.value = "";
   const p = tabPrefs(); let vis = tabList().filter(x => !p.hidden.includes(x.v)); if (!vis.length) vis = tabList().slice(0, 1);
   if (!vis.some(x => x.v === sel.value)) { sel.value = vis[0].v; }
-  vis.forEach(t => {
-    const b = document.createElement("button"); b.textContent = t.name; b.dataset.v = t.v;
+  vis = [...vis.filter(x => !x.v.startsWith("f:")), ...vis.filter(x => x.v.startsWith("f:"))];   /* 区分のタブ | 縦線 | 自作フォルダ */
+  vis.forEach((t, i) => {
+    if (i > 0 && t.v.startsWith("f:") && !vis[i - 1].v.startsWith("f:")) { const d = document.createElement("span"); d.className = "segdiv"; seg.appendChild(d); }
+    const b = document.createElement("button"); b.textContent = t.name; b.dataset.v = t.v; b.dataset.g = t.v.startsWith("f:") ? "f" : "b";
     b.onclick = () => { if (b._lp) { b._lp = false; return; } sel.value = t.v; markSeg(); sel.onchange(); };
     b.addEventListener("pointerdown", e => tabPress(e, b, t)); b.addEventListener("contextmenu", e => e.preventDefault());
     seg.appendChild(b);
@@ -698,8 +700,8 @@ function tabPress(e, b, t) {   /* 長押しで持ち上げ → そのまま指�
   const mv = ev => {
     if (!lifted) { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) { clearTimeout(tm); end(true); } return; }
     if (Math.abs(ev.clientX - sx) > 6) moved = true; last = ev.clientX; place(last);
-    const kids = [...seg.children].filter(k => k !== b && k.dataset.v !== undefined), br = b.getBoundingClientRect(), bc = br.left + br.width / 2;
-    const after = kids.find(k => { const r = k.getBoundingClientRect(); return bc < r.left + r.width / 2; }), nxt = after || seg.querySelector(".tabedit");
+    const kids = [...seg.children].filter(k => k !== b && k.dataset.v !== undefined && k.dataset.g === b.dataset.g), br = b.getBoundingClientRect(), bc = br.left + br.width / 2;
+    const after = kids.find(k => { const r = k.getBoundingClientRect(); return bc < r.left + r.width / 2; }), nxt = after || (b.dataset.g === "b" ? (seg.querySelector(".segdiv") || seg.querySelector(".tabedit")) : seg.querySelector(".tabedit"));
     if (nxt !== b.nextSibling) {
       const old = new Map(kids.map(k => [k, k.getBoundingClientRect().left])); seg.insertBefore(b, nxt); place(last);
       kids.forEach(k => { const d = old.get(k) - k.getBoundingClientRect().left; if (d) { k.style.transition = "none"; k.style.transform = "translateX(" + d + "px)"; void k.offsetWidth; k.style.transition = "transform .22s cubic-bezier(.3,.9,.3,1)"; k.style.transform = ""; setTimeout(() => { k.style.transition = ""; }, 260); } });
@@ -742,7 +744,7 @@ function openTabEdit() {
     });
     const ss = $("testart"); ss.innerHTML = ""; L.forEach(t => { const o = document.createElement("option"); o.value = t.v; o.textContent = t.name; ss.appendChild(o); }); ss.value = L.some(t => t.v === p.start) ? p.start : SRC_BOOK;
   };
-  const mv = (i, d) => { const L = tabList().map(x => x.v), j = i + d; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; const p = tabPrefs(); p.order = L; saveTabPrefs(p); draw(); renderSeg(); };
+  const mv = (i, d) => { const L = tabList().map(x => x.v), g = v => v.startsWith("f:"); let j = i + d; while (j >= 0 && j < L.length && g(L[j]) !== g(L[i])) j += d; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; const p = tabPrefs(); p.order = L; saveTabPrefs(p); draw(); renderSeg(); };
   $("testart").onchange = () => { const p = tabPrefs(); p.start = $("testart").value; saveTabPrefs(p); };
   $("tedone").onclick = () => { ed.style.display = "none"; }; ed.onclick = e => { if (e.target === ed) ed.style.display = "none"; };
   $("terst").onclick = () => { saveTabPrefs({ order: [], hidden: [], start: SRC_BOOK }); draw(); renderSeg(); };
