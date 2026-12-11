@@ -255,6 +255,21 @@ async function resolveDriveId(f) {
 }
 
 /* ---------- 索引の取り込み ---------- */
+/* 新しい索引がDriveにあるときだけ、右上に更新ボタンを出す（ログインが有効なときだけ確認。勝手にログイン画面には行かない） */
+function setIdxNeed(on) { const b = $("syncbtn"); if (b) b.classList.toggle("need", !!on); }
+async function checkIdx() {
+  if (!getToken() || !navigator.onLine) return;
+  try {
+    const folder = await findChild("root", CFG.indexFolder, true); if (!folder) return;
+    const m = (await listChildren(folder.id)).find(x => x.name === "manifest.json"); if (!m) return;
+    let nm = ""; try { const nf = await findChild("root", "院内検索_ノート索引", true); if (nf) { const x = (await listChildren(nf.id)).find(y => y.name === "notes_manifest.json"); nm = x ? x.md5Checksum || "" : ""; } } catch (e) {}
+    const key = (m.md5Checksum || "") + "|" + nm, have = localStorage.getItem("hs_idxmd5");
+    if (have === null) { localStorage.setItem("hs_idxmd5", key); return; }   /* 初めて確認するときは、いまの状態を最新として覚える */
+    setIdxNeed(have !== key);
+  } catch (e) {}
+}
+let IDXCHK = 0;
+function checkIdxSoon() { if (Date.now() - IDXCHK < 10 * 60 * 1000) return; IDXCHK = Date.now(); checkIdx(); }
 async function syncIndex() {
   setStat("Driveから索引の一覧を取得中…");
   const folder = await findChild("root", CFG.indexFolder, true);
@@ -285,6 +300,8 @@ async function syncIndex() {
   }
   for (const k of have) if (!need.includes(k)) await idbDel("blobs", k);
   await idbPut("kv", "manifest", man);
+  try { const nm0 = byName.get("notes_manifest.json"); localStorage.setItem("hs_idxmd5", (mf.md5Checksum || "") + "|" + (nm0 ? nm0.md5Checksum || "" : "")); } catch (e) {}
+  setIdxNeed(false);
   if (nman) { await idbPut("kv", "nmanifest", nman); await idbPut("kv", "nimgmap", nimgmap || {}); try { for (const k of await idbKeys("kv")) if (typeof k === "string" && k.startsWith("nimg:") && !(nimgmap && nimgmap[k.slice(5)])) await idbDel("kv", k); } catch (e) {} } else if (!nkeep) { await idbDel("kv", "nmanifest"); await idbDel("kv", "nimgmap"); }
   setStat(todo.length ? "索引を更新しました（" + todo.length + " ファイル）" : "索引は最新です");
   return true;
@@ -1396,7 +1413,7 @@ async function noteSyncNow() {
 }
 
 /* ---------- 設定 ---------- */
-const APPV = "hs-v150";
+const APPV = "hs-v151";
 async function showVer() { let c = ""; try { c = (await caches.keys()).filter(k => /^hs-v/.test(k)).sort().join(", "); } catch (e) {} const el = $("s_ver"); if (el) el.textContent = "表示中のアプリ: " + APPV + (c ? "　／　保存済みの版: " + c : ""); }
 function openSettings() { showVer();
   $("s_cid").value = CFG.clientId; $("s_key").value = CFG.geminiKey; $("s_fold").value = CFG.indexFolder; $("s_rh").value = CFG.rootHosp; $("s_rb").value = CFG.rootBook; $("s_fake").checked = CFG.fake; $("s_hint").value = CFG.loginHint || "";
@@ -1431,6 +1448,8 @@ function bind() {
   $("dsetbtn").onclick = () => { openDrawer(false); openSettings(); }; $("s_close").onclick = () => { $("settings").style.display = "none"; };
   $("s_save").onclick = () => { CFG.clientId = $("s_cid").value.replace(/\s+/g, "");   // 空白・改行は取り除く
     const okId = /^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(CFG.clientId); CFG.geminiKey = $("s_key").value.trim(); CFG.indexFolder = $("s_fold").value.trim() || DEF.indexFolder; CFG.rootHosp = $("s_rh").value.trim() || DEF.rootHosp; CFG.rootBook = $("s_rb").value.trim() || DEF.rootBook; CFG.fake = $("s_fake").checked; CFG.loginHint = $("s_hint").value.trim(); saveCfg(); $("settings").style.display = "none"; setStat(CFG.clientId && !okId ? "⚠ Client IDの形がおかしいです（「数字-英数字.apps.googleusercontent.com」の1行）。Google Cloudからコピーし直してください" : "設定を保存しました"); };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) idleDo(checkIdxSoon, 1500); });
+  $("dsyncbtn").onclick = () => { openDrawer(false); $("syncbtn").onclick(); };
   $("syncbtn").onclick = async () => { try { if (await syncIndex()) { if (await loadIndex()) afterLoad(); } } catch (e) { setStat("取り込み失敗: " + e.message); } };
   /* ページの、マーカーのない所をタップすると、マーカーを消す */
   $("vbody").addEventListener("click", e => { if (!CUR || !CUR.terms || !CUR.terms.length) return; const x = e.clientX, y = e.clientY;
@@ -1459,7 +1478,7 @@ function afterLoad() {
   NHTML = null;
   const c = {}; IX.files.forEach(f => { if (!f.dead) c[f.grp] = (c[f.grp] || 0) + 1; });
   $("info").textContent = "院内 " + (c[SRC_HOSP] || 0) + " ／ 雑誌 " + (c[GRP_RN] || 0) + " ／ 参考書 " + (c[SRC_BOOK] || 0) + (c[SRC_NOTE] ? " ／ UpNote " + c[SRC_NOTE] : "") + " ファイル・" + IX.N + "箇所"; try { localStorage.setItem("hs_info", $("info").textContent); } catch (e) {}
-  if (FAV.some(x => !FIMG[x.rel])) drawFav(); updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); idleDo(() => syncFolders(false), 4000); idleDo(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
+  if (FAV.some(x => !FIMG[x.rel])) drawFav(); updNoteUi(!!c[SRC_NOTE]); fillT1(); setStat(""); idleDo(() => syncFolders(false), 4000); idleDo(checkIdxSoon, 6000); idleDo(loadVocab, 2500); if (PENDQ) { PENDQ = false; run(); }
 }
 async function boot() {
   try { const t = localStorage.getItem("hs_info"); if (t) $("info").textContent = t; } catch (e) {}
