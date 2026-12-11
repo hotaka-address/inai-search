@@ -652,7 +652,7 @@ function tabList() {   /* いまある全部のタブ（値と名前）を、保
 function renderSeg() {
   const sel = $("src"), seg = $("seg"); seg.innerHTML = "";
   [...sel.options].filter(o => o.value.startsWith("f:")).forEach(o => o.remove());
-  FOLDERS.forEach(f => { const o = document.createElement("option"); o.value = "f:" + f.id; o.textContent = "📁 " + f.name; sel.appendChild(o); });
+  FOLDERS.forEach(f => { const o = document.createElement("option"); o.value = "f:" + f.id; o.textContent = f.name; sel.appendChild(o); });
   if (![...sel.options].some(o => o.value === sel.value)) sel.value = "";
   const p = tabPrefs(); let vis = tabList().filter(x => !p.hidden.includes(x.v)); if (!vis.length) vis = tabList().slice(0, 1);
   if (!vis.some(x => x.v === sel.value)) { sel.value = vis[0].v; }
