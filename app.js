@@ -657,21 +657,51 @@ function renderSeg() {
   const p = tabPrefs(); let vis = tabList().filter(x => !p.hidden.includes(x.v)); if (!vis.length) vis = tabList().slice(0, 1);
   if (!vis.some(x => x.v === sel.value)) { sel.value = vis[0].v; }
   vis.forEach(t => {
-    const b = document.createElement("button"); b.textContent = t.name; b.dataset.v = t.v; let tm = 0, lp = false;
-    b.onclick = () => { if (lp) { lp = false; return; } sel.value = t.v; markSeg(); sel.onchange(); };
-    const st = () => { lp = false; tm = setTimeout(() => { lp = true; tabMenu(t); }, 550); }, cl = () => clearTimeout(tm);
-    b.addEventListener("touchstart", st, { passive: true }); b.addEventListener("touchend", cl); b.addEventListener("touchmove", cl, { passive: true }); b.addEventListener("touchcancel", cl);
+    const b = document.createElement("button"); b.textContent = t.name; b.dataset.v = t.v; let tm = 0, lp = false, sx = 0, sy = 0;
+    b.onclick = () => { if (lp) { lp = false; return; } if (JIG) return; sel.value = t.v; markSeg(); sel.onchange(); };
+    const st = e => { if (JIG) return; lp = false; const q = e.touches ? e.touches[0] : e; sx = q.clientX; sy = q.clientY; tm = setTimeout(() => { lp = true; tabMenu(t, b); }, 500); };
+    const cl = () => clearTimeout(tm), mvv = e => { const q = e.touches ? e.touches[0] : e; if (Math.hypot(q.clientX - sx, q.clientY - sy) > 8) cl(); };
+    b.addEventListener("touchstart", st, { passive: true }); b.addEventListener("touchend", cl); b.addEventListener("touchmove", mvv, { passive: true }); b.addEventListener("touchcancel", cl);
     b.addEventListener("mousedown", st); b.addEventListener("mouseup", cl); b.addEventListener("mouseleave", cl); b.addEventListener("contextmenu", e => { e.preventDefault(); });
+    b.addEventListener("pointerdown", e => { if (JIG) jigDrag(e, b); });
+    if (JIG) { const x = document.createElement("i"); x.className = "jx"; x.textContent = "−"; x.onpointerdown = ev => ev.stopPropagation(); x.onclick = ev => { ev.stopPropagation(); tabMenu(t, b, true); }; b.appendChild(x); }
     seg.appendChild(b);
   });
-  const eb = document.createElement("button"); eb.className = "tabedit"; eb.setAttribute("aria-label", "タブの編集"); eb.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'; eb.onclick = openTabEdit; seg.appendChild(eb);
+  const eb = document.createElement("button"); eb.className = "tabedit" + (JIG ? " jdone" : ""); eb.setAttribute("aria-label", "タブの編集"); eb.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'; if (JIG) { eb.textContent = "完了"; eb.onclick = () => setJig(false); } else eb.onclick = openTabEdit; seg.appendChild(eb);
   markSeg();
 }
-function tabMenu(t) {
-  const isF = t.v.startsWith("f:"), m = $("tabmenu"); $("tmtitle").textContent = t.name; $("tmdel").style.display = isF ? "block" : "none"; m.style.display = "flex";
-  $("tmcancel").onclick = () => { m.style.display = "none"; }; m.onclick = e => { if (e.target === m) m.style.display = "none"; };
-  $("tmhide").onclick = () => { const p = tabPrefs(); if (!p.hidden.includes(t.v)) p.hidden.push(t.v); saveTabPrefs(p); m.style.display = "none"; renderSeg(); $("src").onchange(); };
-  $("tmdel").onclick = () => { m.style.display = "none"; const id = t.v.slice(2), f = FOLDERS.find(x => x.id === id); if (!f || !confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== id); saveFolders(); renderSeg(); renderDrawer(); $("src").onchange(); };
+let JIG = false;
+function setJig(on) { JIG = on; document.body.classList.toggle("tabjig", on); renderSeg(); }
+function closePop() { const o = document.getElementById("tabpop"); if (o) o.remove(); }
+function tabMenu(t, anchor, onlyRemove) {   /* iPhoneのホーム画面のように、長押しした場所の近くに出る小さなメニュー */
+  closePop(); const isF = t.v.startsWith("f:"); const o = document.createElement("div"); o.id = "tabpop";
+  const bg = document.createElement("div"); bg.className = "tpbg"; bg.onclick = closePop; o.appendChild(bg);
+  const card = document.createElement("div"); card.className = "tpcard";
+  const row = (label, ico, cls, fn) => { const r = document.createElement("button"); r.className = "tprow " + (cls || ""); r.innerHTML = "<span>" + label + "</span>" + ico; r.onclick = () => { closePop(); fn(); }; card.appendChild(r); };
+  const I = { sort: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg>', hide: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.4 5.4A9 9 0 0112 5c5 0 8.5 4 10 7a15 15 0 01-3 3.8M6.2 6.2A15 15 0 002 12c1.5 3 5 7 10 7a9 9 0 004-.9"/></svg>', del: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' };
+  if (!onlyRemove) row("タブを並べ替える", I.sort, "", () => setJig(true));
+  row("このタブを非表示", I.hide, "red", () => { const p = tabPrefs(); if (!p.hidden.includes(t.v)) p.hidden.push(t.v); saveTabPrefs(p); renderSeg(); $("src").onchange(); });
+  if (isF) row("フォルダを削除", I.del, "red", () => { const id = t.v.slice(2), f = FOLDERS.find(x => x.id === id); if (!f || !confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== id); saveFolders(); renderSeg(); renderDrawer(); $("src").onchange(); });
+  o.appendChild(card); document.body.appendChild(o);
+  const r = anchor.getBoundingClientRect(), w = 230; card.style.width = w + "px"; card.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left)) + "px"; card.style.top = (r.bottom + 8) + "px";
+  if (r.bottom + 8 + card.offsetHeight > innerHeight - 10) card.style.top = Math.max(10, r.top - 8 - card.offsetHeight) + "px";
+}
+function jigDrag(e, b) {   /* 並べ替え中: タブを指で動かす */
+  const seg = $("seg"); if (e.target.classList.contains("jx")) return; e.preventDefault();
+  const r0 = b.getBoundingClientRect(), grab = e.clientX - r0.left; b.classList.add("drag"); try { b.setPointerCapture(e.pointerId); } catch (x) {}
+  const place = x => { b.style.transform = ""; const cur = b.getBoundingClientRect().left; b.style.transform = "translateX(" + (x - grab - cur) + "px) scale(1.06)"; };
+  let last = e.clientX;
+  const mv = ev => {
+    last = ev.clientX; place(last);
+    const kids = [...seg.children].filter(k => k !== b && k.dataset.v !== undefined);
+    const br = b.getBoundingClientRect(), bc = br.left + br.width / 2;
+    const after = kids.find(k => { const r = k.getBoundingClientRect(); return bc < r.left + r.width / 2; });
+    const nxt = after || seg.querySelector(".tabedit"); if (nxt !== b.nextSibling) { seg.insertBefore(b, nxt); place(last); }
+    const sr = seg.getBoundingClientRect(); if (ev.clientX > sr.right - 40) seg.scrollLeft += 8; else if (ev.clientX < sr.left + 40) seg.scrollLeft -= 8;
+  };
+  const up = () => { b.removeEventListener("pointermove", mv); b.removeEventListener("pointerup", up); b.removeEventListener("pointercancel", up); b.classList.remove("drag"); b.style.transform = "";
+    const vis = [...seg.children].filter(k => k.dataset.v !== undefined).map(k => k.dataset.v), p = tabPrefs(), rest = tabList().map(x => x.v).filter(v => !vis.includes(v)); p.order = [...vis, ...rest]; saveTabPrefs(p); };
+  b.addEventListener("pointermove", mv); b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up);
 }
 function openTabEdit() {
   const ed = $("tabedit"), box = $("telist"); ed.style.display = "flex";
