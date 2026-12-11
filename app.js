@@ -705,6 +705,14 @@ async function openDoc(id, f) {   /* Excel・Word・PowerPointは、端末に取
     an.href = u; an.download = f.name; an.style.display = "none"; document.body.appendChild(an); an.click(); an.remove(); setTimeout(() => URL.revokeObjectURL(u), 120000);
   } catch (e) { window.open("https://drive.google.com/file/d/" + id + "/preview", "_blank"); }
 }
+async function pdfThumb(doc) {   /* 先頭ページを小さな画像にする */
+  const pg = await doc.getPage(1), v0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 150 / v0.width }), c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  await pg.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise; return c.toDataURL("image/jpeg", 0.72);
+}
+async function snapFav(rel, doc) {   /* 端末で作ったサムネイルを覚える（Driveの画像は取れないことがあるため） */
+  try { if (/^data:/.test(FIMG[rel] || "")) return; const d = await pdfThumb(doc); if (d.length < 80000) { FIMG[rel] = d; saveFimg(); const row = $("favrow"); if (row) drawFavSoon(); } } catch (e) {}
+}
+let favTm = 0; function drawFavSoon() { clearTimeout(favTm); favTm = setTimeout(() => { $("favrow").dataset.pre = ""; drawFav(); }, 300); }
 const FTH = new Map();   /* 先頭ページの小さな画像（Driveが作るサムネイル）。表紙のない資料のアイコンにする */
 async function favThumb(x, f) {
   if (FTH.has(x.rel)) return FTH.get(x.rel);
@@ -777,7 +785,8 @@ async function favUpload(files) {
   const tot = files.reduce((s, f) => s + f.size, 0); if (tot > 100 * 1048576 && !confirm("合計 " + fmtSz(tot) + " を送ります。モバイル回線だと通信量がかかります。送りますか？")) return;
   const hint = $("favhint"); try {
     const dir = await ensureFolder("root", "院内検索_よく使う"); let n = 0;
-    for (const f of files) { const id = await uploadFile(dir, f); if (id) FAV.unshift({ k: "u", rel: "fav:" + id, id, name: f.name, ext: (f.name.split(".").pop() || "").toLowerCase(), size: f.size }); n++; }
+    for (const f of files) { const id = await uploadFile(dir, f); if (id && /\.pdf$/i.test(f.name)) { try { if (!window.pdfjsLib) await loadScript(PDFJS); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; const dc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; const d = await pdfThumb(dc); if (d.length < 80000) { FIMG["fav:" + id] = d; saveFimg(); } } catch (e) {} }
+      if (id) FAV.unshift({ k: "u", rel: "fav:" + id, id, name: f.name, ext: (f.name.split(".").pop() || "").toLowerCase(), size: f.size }); n++; }
     saveFav(); setTimeout(drawFav, 10000);   /* サムネイルが出来るまで少し待って、もう一度 */
   } catch (e) { hint.style.display = ""; hint.textContent = "送れませんでした: " + e.message; setTimeout(() => { hint.style.display = "none"; }, 6000); }
 }
@@ -1119,7 +1128,7 @@ async function openFile(f, page, opts) {
         if (!window.pdfjsLib) await loadScript(PDFJS); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
         const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
         if (CUR && CUR.io) CUR.io.disconnect();
-        CUR = { doc, f, id: sv.id, zoom: 1, cands: opts.cands, terms: opts.terms }; await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); return;
+        CUR = { doc, f, id: sv.id, zoom: 1, cands: opts.cands, terms: opts.terms }; await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); if (f.src === "fav") snapFav(f.rel, doc); return;
       }
     } catch (e) { $("viewer").style.display = "none"; setStat("保存データを開けませんでした。Driveから開きます: " + e.message); }
   }
@@ -1137,7 +1146,7 @@ async function openFile(f, page, opts) {
       doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     }
     if (CUR && CUR.io) CUR.io.disconnect();
-    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; rcFetch(f, id); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages));
+    CUR = { doc, f, id, zoom: 1, cands: opts.cands, terms: opts.terms }; rcFetch(f, id); await buildPages(Math.min(Math.max(page || 1, 1), doc.numPages)); if (f.src === "fav") snapFav(f.rel, doc);
   } catch (e) { $("vstat").textContent = "開けません: " + e.message; setStat("開けません: " + e.message); }
 }
 /* 連続スクロール表示: 全ページ分の枠を作り、画面の近くのページだけ描画する */
