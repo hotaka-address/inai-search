@@ -928,7 +928,7 @@ function setViewerMode(o) { document.body.classList.toggle("vover", !!o.overlay 
 /* 大きいPDFを、見たいページの近くだけ取って開く。ファイルの大きさは索引から分かるので、サーバーの応答ヘッダーに頼らず、こちらで範囲(Range)を指定して取る */
 let RTASK = null;
 async function openRangeDoc(url, size, tok, onStat) {
-  const CH = 1 << 20; let n = 0, got = 0;
+  const CH = 1 << 18; let n = 0, got = 0;   /* 256KB単位: 散らばった小さな部品を読むときに、余計なデータを取らない */
   const get = async (b, e) => {
     const r = await fetch(url, { headers: { Authorization: "Bearer " + tok, Range: "bytes=" + b + "-" + (Math.min(e, size) - 1) } });
     if (r.status !== 206 && !(r.status === 200 && b === 0 && size <= CH)) throw new Error("範囲取得不可 " + r.status);
@@ -967,10 +967,11 @@ async function openFile(f, page, opts) {
     if (!window.pdfjsLib) { await loadScript(PDFJS); }
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     const tok = getToken(); const url = API + "files/" + id + "?alt=media"; let doc;
-    const tOpen = performance.now(); const stat = (n, g) => { if (!CUR || CUR.f !== f) $("vstat").textContent = "読み込み中… " + n + "回・" + (g / 1e6).toFixed(1) + " MB"; };
+    const tOpen = performance.now(); let lastB = Date.now(); const stat = (n, g) => { lastB = Date.now(); if (!CUR || CUR.f !== f) $("vstat").textContent = "読み込み中… " + n + "回・" + (g / 1e6).toFixed(1) + " MB"; };
     let rnote = "";
     const rangeTry = async () => { const d = await openRangeDoc(url, f.size, tok, stat); const pn = Math.min(Math.max(page || 1, 1), d.numPages); await (await d.getPage(pn)).getOperatorList(); return d; };   /* 目的のページまで実際に読めることを確かめる */
-    try { doc = (f.size && f.size > (2 << 20)) ? await Promise.race([rangeTry(), new Promise((_, rej) => setTimeout(() => rej(new Error("時間切れ")), 20000))]) : await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
+    const watch = rp => Promise.race([rp, new Promise((_, rej) => { const iv = setInterval(() => { if (Date.now() - lastB > 12000 || Date.now() - tOpen > 120000) { clearInterval(iv); rej(new Error("時間切れ")); } }, 1000); rp.then(() => clearInterval(iv), () => clearInterval(iv)); })]);   /* 受信が12秒止まったら、または2分たったら、あきらめる（受信が続いている間は待つ） */
+    try { doc = (f.size && f.size > (2 << 20)) ? await watch(rangeTry()) : await pdfjsLib.getDocument({ url, httpHeaders: { Authorization: "Bearer " + tok }, rangeChunkSize: 1 << 20, disableAutoFetch: true }).promise; }
     catch (e) {
       rnote = e.message || String(e); try { if (RTASK) RTASK.destroy(); } catch (x) {} RTASK = null;
       const blob = await downloadBlob(id, (g, t) => { $("vstat").textContent = "全体をダウンロード中（部分取得: " + rnote + "） " + Math.round(g / 1e6) + (t ? " / " + Math.round(t / 1e6) : "") + " MB"; });
