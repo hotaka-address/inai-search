@@ -221,7 +221,7 @@ async function savePdf(f, onProg) {
   const m = { rel: f.rel, id, name: f.name, size: blob.size, t: Date.now() }; await idbPut("kv", "offm:" + f.rel, m); SAVED.set(f.rel, m);
 }
 async function unsavePdf(rel) { await idbDel("kv", "offd:" + rel); await idbDel("kv", "offm:" + rel); SAVED.delete(rel); }
-const saveLabel = f => SAVED.has(f.rel) ? "✅ 保存済み" : "📥 保存";
+const saveLabel = f => SAVED.has(f.rel) ? "✅ 済み" : "📥 保存";
 async function toggleSave(f, btn) {
   if (SAVED.has(f.rel)) { if (!confirm("この端末に保存した「" + f.name + "」を削除しますか？（Driveの元ファイルは消えません）")) return; await unsavePdf(f.rel); btn.textContent = saveLabel(f); return; }
   btn.disabled = true;
@@ -962,7 +962,7 @@ function renderDrawer() {
   if (!FOLDERS.length) { const e = document.createElement("div"); e.className = "dempty"; e.textContent = "まだフォルダがありません。"; box.appendChild(e); }
   FOLDERS.forEach(f => {
     const r = document.createElement("div"); r.className = "drow";
-    const n = document.createElement("div"); n.className = "dname"; n.innerHTML = '<svg class="fico" width="22" height="22"><use href="#ico-folder"/></svg>'; const nm = document.createElement("span"); nm.textContent = f.name; const c = document.createElement("small"); c.textContent = folderCount(f); n.appendChild(nm); n.appendChild(c);
+    const n = document.createElement("div"); n.className = "dname"; n.innerHTML = ''; const nm = document.createElement("span"); nm.textContent = f.name; const c = document.createElement("small"); c.textContent = folderCount(f); n.appendChild(nm); n.appendChild(c);
     n.onclick = () => { openEditor(f); RET = true; };
         const de = document.createElement("button"); de.className = "sub"; de.textContent = "削除"; de.className = "sub ddel"; de.onclick = () => { if (!confirm("フォルダ「" + f.name + "」を削除しますか？（本そのものは消えません）")) return; DELETED[f.id] = Date.now(); FOLDERS = FOLDERS.filter(x => x.id !== f.id); saveFolders(); syncFolders(false); renderSeg(); renderDrawer(); $("src").onchange(); };
     r.append(n, de); box.appendChild(r);
@@ -1054,7 +1054,7 @@ function buildShelf() {
     const b1 = document.createElement("button"); b1.className = "openbtn"; b1.textContent = "開く"; b1.onclick = () => askOpen(f);
     btns.append(b1);
     { const bs = document.createElement("button"); bs.className = "sub"; const upd = () => { bs.textContent = isFav(f.rel) ? "★" : "☆"; }; upd(); bs.onclick = () => { toggleFav(f); upd(); }; btns.append(bs); }
-    if (f.ext === "pdf") { const b2 = document.createElement("button"); b2.className = "sub"; b2.textContent = saveLabel(f); b2.onclick = () => toggleSave(f, b2); btns.append(b2); }
+    if (f.ext === "pdf") { const b2 = document.createElement("button"); b2.className = "sub svb"; b2.textContent = saveLabel(f); b2.onclick = () => toggleSave(f, b2); btns.append(b2); }
     const draw = () => {
       gl.innerHTML = ""; ed.innerHTML = ""; right.style.display = ""; const u = gnLink(f);
       if (u) { const b4 = document.createElement("button"); b4.className = "sub"; b4.textContent = "GoodNotes"; b4.onclick = () => openGN(f, 0); gl.append(b4); }
