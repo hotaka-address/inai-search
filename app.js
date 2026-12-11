@@ -649,7 +649,7 @@ function folderCount(f) { return IX ? IX.files.filter(x => !x.dead && !x.parentR
 /* 検索方式（意味／キーワード）は、範囲（すべて・UpNote・フォルダなど）ごとに、最後に選んだほうを覚える */
 function modeMap() { try { return JSON.parse(localStorage.getItem("hs_mode") || "{}"); } catch (e) { return {}; } }
 function curMode() { return modeMap()[$("src").value] || "sem"; }
-function markMode() { const b = $("mbtn"); if (!b) return; const kw = curMode() === "kw"; b.classList.toggle("kw", kw); b.innerHTML = (kw ? "" : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>') + (kw ? "キーワード" : "意味"); }
+function markMode() { const b = $("mbtn"); if (!b) return; const kw = curMode() === "kw"; b.classList.toggle("kw", kw); b.innerHTML = (kw ? "" : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>') + (kw ? "キーワード" : "意味検索"); }
 function initMode() { $("mbtn").onclick = () => { const M = modeMap(), k = $("src").value; M[k] = curMode() === "kw" ? "sem" : "kw"; try { localStorage.setItem("hs_mode", JSON.stringify(M)); } catch (e) {} markMode(); if ($("q").value) run(); }; markMode(); }
 function markSeg() { markMode(); [...$("seg").children].forEach(b => b.classList.toggle("on", b.dataset.v === $("src").value)); placePill(); }
 /* ---------- 区分タブ: 並べ替え・表示/非表示・長押しメニュー・起動時のタブ ---------- */
